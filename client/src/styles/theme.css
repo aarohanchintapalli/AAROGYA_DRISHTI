@@ -22,24 +22,24 @@
   color-scheme: light;
 
   /* Canvas & Surface Roles */
-  --bg: #F7F5EF;
+  --bg: #F4F7FB;
   --surface: #ffffff;
-  --surface-2: #E9F0E9;
-  --border: #E7E3D6;
-  --header-bg: #F7F1DF;
-  --header-text: #253B32;
-  --sidebar-bg: #173F35;
-  --sidebar-text: #F7F1DF;
-  --sidebar-hover: #287A62;
-  --surface-shadow: 0 3px 14px rgba(18, 60, 48, 0.08);
+  --surface-2: #E8F0F9;
+  --border: #DCE6F2;
+  --header-bg: #EEF4FB;
+  --header-text: #0F2238;
+  --sidebar-bg: #0D2847;
+  --sidebar-text: #F0F5FA;
+  --sidebar-hover: #0F5499;
+  --surface-shadow: 0 3px 14px rgba(15, 34, 56, 0.08);
 
   /* Typography Roles (Paired with --surface and --bg) */
-  --text-primary: #253B32;
-  --text-secondary: #45574F;
-  --text-muted: #56665D;
+  --text-primary: #0F2238;
+  --text-secondary: #3D526B;
+  --text-muted: #576C85;
 
   /* Accent & Action Roles */
-  --accent: #287A62;
+  --accent: #0F5499;
   --accent-text: #ffffff;
 
   /* Paired Semantic Status Roles (Background + Paired Text) */
@@ -56,15 +56,15 @@
   --info-text: #225D48;
 
   /* Button Primary Pair */
-  --btn-primary-bg: #287A62;
+  --btn-primary-bg: #0F5499;
   --btn-primary-text: #ffffff;
 
   /* Progress, Chart & Meter Roles */
-  --bar-track: #DCE6DC;
-  --bar-fill: #287A62;
-  --color-brand-primary-hover: #1F674F;
-  --color-brand-dark: #123C30;
-  --color-brand-darker: #0E3027;
+  --bar-track: #D7E4F2;
+  --bar-fill: #0F5499;
+  --color-brand-primary-hover: #0B3D73;
+  --color-brand-dark: #0D2847;
+  --color-brand-darker: #081A30;
   --color-border-subtle: color-mix(in srgb, var(--border) 55%, transparent);
   --color-status-success: #3B9B68;
   --color-status-warning: #E9A23B;

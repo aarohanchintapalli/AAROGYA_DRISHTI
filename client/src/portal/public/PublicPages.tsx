@@ -26,7 +26,7 @@ export { publicApi };
 export const PublicShell: React.FC<{ lang: LanguageCode; onChangeLang: (lang: LanguageCode) => void; children: React.ReactNode; t: Translate; narrow?: boolean }> = ({ lang, onChangeLang, children, t, narrow }) => (
   <div className="adp-root adp-public">
     <header className="adp-public-header">
-      <a href="#/" className="adp-public-brand" aria-label="Aarogya-Drishti home"><BrandMark size={52} /><span><strong>Aarogya-Drishti</strong><small>{t('common.tagline')}</small></span></a>
+      <a href="#/" className="adp-public-brand" aria-label="Aarogya-Drishti home"><BrandMark size={52} /><span><strong>Aarogya-Drishti</strong></span></a>
       <div className="adp-public-lang" role="group" aria-label={t('common.language')}>
         {LANGS.map((item) => <button key={item.code} type="button" aria-pressed={lang === item.code} onClick={() => onChangeLang(item.code)}>{item.label}</button>)}
       </div>

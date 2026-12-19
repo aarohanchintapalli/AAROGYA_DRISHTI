@@ -37,5 +37,5 @@ export const Icon = {
 
 /** High-resolution mark cropped from the supplied full logo artwork. */
 export const BrandMark: React.FC<{ size?: number }> = ({ size = 44 }) => (
-  <img className="adp-brand-badge" src="/brand/aarogya-mark.png" alt="" aria-hidden="true" width={size} height={size} style={{ display: 'block', flex: 'none', objectFit: 'contain' }} />
+  <img className="adp-brand-badge" src="/assets/nurse/aarogyalogo.png" alt="" aria-hidden="true" width={size} height={size} style={{ display: 'block', flex: 'none', objectFit: 'contain' }} />
 );

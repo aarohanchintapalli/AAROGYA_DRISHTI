@@ -271,7 +271,7 @@ export const LiveAppointmentRoom: React.FC<{ appointmentId: string; role: 'patie
 
   return <main className="live-appointment-room" aria-labelledby="live-appointment-title">
     <header className="live-room-header">
-      <div className="live-room-heading" style={{ display: 'flex', alignItems: 'center', gap: 12 }}><img src="/brand/aarogya-mark.png" alt="Aarogya-Drishti logo" width={48} height={48} style={{ objectFit: 'contain', flex: 'none' }} /><div><span className="live-room-eyebrow">PRIVATE APPOINTMENT ROOM</span><h1 id="live-appointment-title">Secure video consultation</h1><p>Appointment <strong>{appointmentId}</strong></p></div></div>
+      <div className="live-room-heading" style={{ display: 'flex', alignItems: 'center', gap: 12 }}><img src="/assets/nurse/aarogyalogo.png" alt="Aarogya-Drishti logo" width={48} height={48} style={{ objectFit: 'contain', flex: 'none' }} /><div><span className="live-room-eyebrow">PRIVATE APPOINTMENT ROOM</span><h1 id="live-appointment-title">Secure video consultation</h1><p>Appointment <strong>{appointmentId}</strong></p></div></div>
       <div className={`live-room-status ${connected ? 'connected' : ''}`} aria-live="polite"><span className="live-room-status-dot" />{state}</div>
     </header>
     {error && <p className="live-appointment-error" role="alert">{error}</p>}

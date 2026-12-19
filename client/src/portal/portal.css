@@ -1,32 +1,36 @@
 /* =========================================================================
    Aarogya-Drishti Portal design system (patient + doctor)
-   Green clinical theme · mobile-first · light/dark via [data-theme]
+   Logo-aligned Royal Blue, Healing Green & Saffron theme · light/dark
    ========================================================================= */
 .adp-root {
-  --adp-primary: #1f8a4c;
-  --adp-primary-strong: #176d3b;
-  --adp-primary-soft: #e3f3e8;
-  --adp-primary-tint: #c9e9d3;
-  --adp-accent: #f59e0b;
-  --adp-bg: #f4f8f5;
+  --adp-primary: #0f5499;
+  --adp-primary-strong: #0b3d73;
+  --adp-primary-soft: #e6f0fa;
+  --adp-primary-tint: #cce0f5;
+  --adp-accent: #f06a14;
+  --adp-green: #16803d;
+  --adp-green-soft: #e4f4ea;
+  --adp-bg: #f4f7fb;
   --adp-surface: #ffffff;
-  --adp-surface-2: #f7faf8;
-  --adp-border: #e2ebe5;
-  --adp-text: #13261b;
-  --adp-text-2: #4b5d52;
-  --adp-text-3: #5f7065;
+  --adp-surface-2: #f0f5fa;
+  --adp-border: #dce6f2;
+  --adp-text: #0f2238;
+  --adp-text-2: #3d526b;
+  --adp-text-3: #576c85;
   --adp-red: #c0392b;
   --adp-red-soft: #fdecea;
-  --adp-amber: #b45309;
-  --adp-amber-soft: #fef3c7;
-  --adp-blue: #1d4ed8;
-  --adp-blue-soft: #e0e9ff;
-  --adp-shadow: 0 1px 2px rgba(16, 40, 24, .05), 0 6px 18px rgba(16, 40, 24, .06);
+  --adp-amber: #c2510a;
+  --adp-amber-soft: #fff1e6;
+  --adp-blue: #0f5499;
+  --adp-blue-soft: #e6f0fa;
+  --adp-shadow: 0 1px 2px rgba(15, 34, 56, .05), 0 8px 24px rgba(15, 34, 56, .07);
   --adp-radius: 16px;
   --adp-radius-sm: 10px;
   --adp-sidebar: 264px;
   --adp-font: 'Plus Jakarta Sans', 'Noto Sans Telugu', 'Noto Sans Devanagari', system-ui, -apple-system, 'Segoe UI', sans-serif;
   color-scheme: light;
+  position: relative;
+  isolation: isolate;
   min-height: 100vh;
   background: var(--adp-bg);
   color: var(--adp-text);
@@ -35,23 +39,26 @@
   line-height: 1.5;
 }
 [data-theme="dark"] .adp-root {
-  --adp-primary: #3fbf74;
-  --adp-primary-strong: #5fd18e;
-  --adp-primary-soft: #16301f;
-  --adp-primary-tint: #1d3f29;
-  --adp-bg: #0d1611;
-  --adp-surface: #142019;
-  --adp-surface-2: #18271e;
-  --adp-border: #24372b;
-  --adp-text: #e6f1ea;
-  --adp-text-2: #aebfb4;
-  --adp-text-3: #afc1b5;
+  --adp-primary: #4da3ff;
+  --adp-primary-strong: #78b9ff;
+  --adp-primary-soft: #10253f;
+  --adp-primary-tint: #18365c;
+  --adp-accent: #fb923c;
+  --adp-green: #3fbf74;
+  --adp-green-soft: #132e1e;
+  --adp-bg: #0a121d;
+  --adp-surface: #101b2b;
+  --adp-surface-2: #152338;
+  --adp-border: #20334d;
+  --adp-text: #eaf2fb;
+  --adp-text-2: #adc0d6;
+  --adp-text-3: #9cb2cc;
   --adp-red: #f2867a;
   --adp-red-soft: #3a1c19;
-  --adp-amber: #f6c25b;
-  --adp-amber-soft: #3a2c10;
-  --adp-blue: #8fb0ff;
-  --adp-blue-soft: #1a2545;
+  --adp-amber: #fb923c;
+  --adp-amber-soft: #3a2310;
+  --adp-blue: #78b9ff;
+  --adp-blue-soft: #132847;
   --adp-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 6px 18px rgba(0, 0, 0, .25);
   color-scheme: dark;
 }
@@ -75,7 +82,7 @@
 .adp-sidebar.is-open { transform: none; box-shadow: 0 0 40px rgba(0, 0, 0, .2); }
 .adp-scrim { position: fixed; inset: 0; z-index: 55; border: 0; background: rgba(8, 20, 12, .45); }
 .adp-brand { display: flex; align-items: center; gap: 12px; padding: 22px 20px 18px; border-bottom: 1px solid var(--adp-border); background: linear-gradient(180deg, var(--adp-surface-2), var(--adp-surface)); }
-.adp-brand strong { display: block; font-size: 1.22rem; letter-spacing: -.01em; color: var(--adp-text); }
+.adp-brand strong { display: block; font-size: 1.08rem; letter-spacing: -.01em; color: var(--adp-text); white-space: nowrap; }
 .adp-brand small { display: block; font-size: .74rem; color: var(--adp-primary); font-weight: 600; }
 .adp-drawer-close { margin-left: auto; }
 .adp-nav { display: flex; flex-direction: column; gap: 4px; padding: 16px 14px; }
@@ -85,7 +92,7 @@
   font-weight: 600; font-size: .95rem; text-align: left; cursor: pointer; transition: background .15s, color .15s;
 }
 .adp-nav-item:hover { background: var(--adp-primary-soft); color: var(--adp-primary-strong) !important; }
-.adp-nav-item.is-active { background: var(--adp-primary); color: #fff !important; box-shadow: 0 6px 16px rgba(31, 138, 76, .28); }
+.adp-nav-item.is-active { background: var(--adp-primary); color: #fff !important; box-shadow: 0 6px 16px rgba(15, 84, 153, .28); }
 .adp-nav-item span { flex: 1; }
 .adp-sidebar-art { margin-top: auto; height: 120px; }
 .adp-sidebar-art svg { width: 100%; height: 100%; display: block; }
@@ -137,7 +144,7 @@
   .adp-sidebar { position: sticky; top: 0; height: 100vh; transform: none; box-shadow: none; width: var(--adp-sidebar); flex: none; }
   .adp-drawer-close, .adp-menu-btn, .adp-topbar-brand, .adp-scrim, .adp-bottom-nav { display: none !important; }
   .adp-topbar { padding: 14px 32px; }
-  .adp-content { padding: 28px 32px 40px; }
+  .adp-content { padding: 28px 32px 96px; }
   .adp-footer { padding: 16px 32px; }
 }
 
@@ -151,7 +158,7 @@
 .adp-card-head h2 svg { color: var(--adp-primary); }
 .adp-link { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; padding: 4px 0; color: var(--adp-primary) !important; font-weight: 700; font-size: .9rem; cursor: pointer; }
 .adp-grid-2 { display: grid; gap: 18px; grid-template-columns: 1fr; }
-@media (min-width: 900px) { .adp-grid-2 { grid-template-columns: 1.35fr 1fr; } .adp-card { padding: 22px; } }
+@media (min-width: 900px) { .adp-grid-2 { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); } .adp-card { padding: 22px; } }
 
 .adp-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 10px 18px;
@@ -228,19 +235,21 @@
   .adp-hero-art { display: block; justify-self: end; width: 100%; max-width: 380px; }
 }
 
-.adp-quick { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-@media (min-width: 900px) { .adp-quick { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; } }
+.adp-quick { display: grid; gap: 14px; grid-template-columns: 1fr; }
+@media (min-width: 540px) { .adp-quick { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; } }
+@media (min-width: 1320px) { .adp-quick { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .adp-quick-item {
-  display: flex; align-items: center; gap: 12px; padding: 14px; text-align: left; cursor: pointer;
+  display: flex; align-items: center; gap: 12px; padding: 14px; text-align: left; cursor: pointer; min-width: 0;
   background: var(--adp-surface); border: 1px solid var(--adp-border); border-radius: var(--adp-radius); box-shadow: var(--adp-shadow);
   transition: border-color .15s, transform .15s;
 }
+.adp-quick-item > div { min-width: 0; flex: 1; }
 .adp-quick-item:hover { border-color: var(--adp-primary); transform: translateY(-2px); }
 .adp-quick-icon { display: grid; place-items: center; flex: none; width: 48px; height: 48px; border-radius: 50%; background: var(--adp-primary-soft); color: var(--adp-primary); }
-.adp-quick-item strong { display: block; font-size: .93rem; color: var(--adp-text); }
-.adp-quick-item small { display: block; font-size: .78rem; color: var(--adp-text-3); }
+.adp-quick-item strong { display: block; font-size: .95rem; color: var(--adp-text); overflow-wrap: break-word; }
+.adp-quick-item small { display: block; font-size: .8rem; color: var(--adp-text-3); overflow-wrap: break-word; }
 .adp-quick-item > svg:last-child { display: none; margin-left: auto; color: var(--adp-text-3); flex: none; }
-@media (min-width: 640px) { .adp-quick-item > svg:last-child { display: block; } .adp-quick-item { padding: 18px; } }
+@media (min-width: 640px) { .adp-quick-item > svg:last-child { display: block; } .adp-quick-item { padding: 16px 18px; } }
 
 /* ---------- Appointment rows ---------- */
 .adp-list { display: flex; flex-direction: column; gap: 12px; }
@@ -591,27 +600,50 @@
 .adp-done-id { font-family: ui-monospace, Consolas, monospace; font-size: 1.8rem; font-weight: 800; letter-spacing: .06em; color: var(--adp-primary-strong); padding: 10px 18px; border-radius: 12px; background: var(--adp-primary-soft); }
 
 /* =========================================================================
-   Brand: logo watermark on every portal / public page + home hero
+   Brand: subtle logo watermark on every portal / public page + home hero
    ========================================================================= */
-.adp-root {
-  background-image: url('/brand/aarogya-logo-768.png');
+.adp-root::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: url('/assets/nurse/aarogyalogo.png');
   background-repeat: no-repeat;
   background-position: center 58%;
-  background-size: min(62vw, 460px) auto;
-  background-attachment: fixed;
+  background-size: min(56vw, 440px) auto;
+  opacity: 0.055;
 }
 @media (min-width: 1024px) {
   /* Centre the watermark in the content area, not under the sidebar. */
-  .adp-root:not(.adp-public) { background-position: calc(50% + 132px) 58%; }
+  .adp-root:not(.adp-public)::before { background-position: calc(50% + 132px) 58%; }
 }
 /* Dialog backdrops reuse .adp-root tokens but must not repeat the watermark. */
-.adp-root.adp-dialog-backdrop { background-image: none; }
-.live-appointment-room { background-image: url('/brand/aarogya-logo-768.png'); background-repeat: no-repeat; background-position: center 60%; background-size: min(60vw, 420px) auto; background-attachment: fixed; }
+.adp-root.adp-dialog-backdrop::before { background-image: none; }
+.live-appointment-room { background-image: url('/assets/nurse/aarogyalogo.png'); background-repeat: no-repeat; background-position: center 60%; background-size: min(60vw, 420px) auto; background-attachment: fixed; }
 
 .adp-sidebar .adp-brand { align-items: center; }
-.adp-public-brand img, .adp-brand img { filter: drop-shadow(0 2px 6px rgba(16, 40, 24, .12)); }
+.adp-public-brand img, .adp-brand img, .adp-brand-badge {
+  background: linear-gradient(145deg, #0b2645, #123c69);
+  padding: 5px;
+  border-radius: 14px;
+  border: 1px solid rgba(240, 106, 20, .32);
+  box-shadow: 0 6px 16px rgba(11, 38, 69, .22);
+}
 
-.adp-home-hero { display: grid; gap: 22px; align-items: center; padding: 22px; border-radius: 26px; border: 1px solid var(--adp-border); background: radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--adp-primary-soft) 92%, transparent), color-mix(in srgb, var(--adp-surface) 94%, transparent) 62%); box-shadow: var(--adp-shadow); }
+.adp-home-hero {
+  display: grid;
+  gap: 22px;
+  align-items: center;
+  padding: 22px;
+  border-radius: 26px;
+  border: 1px solid var(--adp-border);
+  border-top: 3px solid var(--adp-accent);
+  background:
+    radial-gradient(95% 120% at 0% 0%, color-mix(in srgb, var(--adp-primary-soft) 92%, transparent), transparent 60%),
+    radial-gradient(85% 110% at 100% 100%, color-mix(in srgb, var(--adp-green-soft) 80%, transparent), color-mix(in srgb, var(--adp-surface) 95%, transparent) 62%);
+  box-shadow: var(--adp-shadow);
+}
 .adp-home-copy { display: grid; gap: 14px; justify-items: start; }
 .adp-home-copy h1 { font-size: clamp(1.7rem, 4.4vw, 2.7rem); line-height: 1.14; letter-spacing: -.02em; }
 .adp-home-copy p { font-size: 1.08rem; color: var(--adp-text-2); max-width: 52ch; }
@@ -637,8 +669,11 @@
   .adp-public-lang button { padding: 6px 9px; font-size: .85rem; }
 }
 
-.adp-brand-badge { filter: drop-shadow(0 2px 8px rgba(10, 30, 16, .3)); }
-.adp-home-copy .adp-brand-badge { filter: drop-shadow(0 5px 18px rgba(10, 30, 16, .35)); }
+.adp-home-copy .adp-brand-badge {
+  padding: 10px;
+  border-radius: 20px;
+  box-shadow: 0 10px 26px rgba(11, 38, 69, .28);
+}
 
 .adp-consent-note { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; background: var(--adp-primary-soft); color: var(--adp-text); font-size: .95rem; line-height: 1.45; }
 .adp-consent-note svg { flex: none; margin-top: 2px; color: var(--adp-primary); }

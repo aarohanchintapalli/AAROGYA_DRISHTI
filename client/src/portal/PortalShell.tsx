@@ -67,7 +67,6 @@ export const PortalShell: React.FC<PortalShellProps> = ({ t, lang, onChangeLang,
             <BrandMark size={58} />
             <div>
               <strong>Aarogya-Drishti</strong>
-              <small>{t('common.tagline')}</small>
             </div>
             <button type="button" className="adp-icon-btn adp-drawer-close" aria-label={t('common.close')} onClick={() => setDrawerOpen(false)}><Icon.x /></button>
           </div>

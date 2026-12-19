@@ -170,7 +170,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 justifyContent: 'center',
               }}
             >
-              <img src="/brand/aarogya-mark.png" alt="Aarogya-Drishti logo" width={36} height={36} style={{ width: 36, height: 36, objectFit: 'contain' }} />
+              <img src="/assets/nurse/aarogyalogo.png" alt="Aarogya-Drishti logo" width={36} height={36} style={{ width: 36, height: 36, objectFit: 'contain' }} />
             </div>
 
             {!isCollapsed && (
