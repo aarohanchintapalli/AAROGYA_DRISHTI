@@ -1,11 +1,9 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import multer from 'multer';
-import axios from 'axios';
-import FormData from 'form-data';
 import { v4 as uuidv4 } from 'uuid';
 import { requireAuth } from '../../middleware/authGuard.js';
 import { savePrivateFile, getAuthorizedFile } from '../storage/storageService.js';
-import { analyzeOralPhotoWithGemini, isGeminiConfigured } from '../assistant/geminiService.js';
+import { analyzeOralPhotoWithGemini, isAnyAiProviderConfigured } from '../assistant/geminiService.js';
 import { AuditLog } from '../audit/auditModel.js';
 import { Patient } from '../patient/patientModel.js';
 import { canTreatPatient } from '../consultation/patientCareService.js';
@@ -18,14 +16,12 @@ import {
 import { calculateRiskScore, IRiskQuestionnaireAnswers } from './riskScore.js';
 import { logger } from '../../config/logger.js';
 import { Consent } from '../consent/consentModel.js';
-import { analyzeOralScreeningImage, AiProviderUnavailableError, InvalidScreeningImageError } from './aiAnalysisService.js';
+import { analyzeOralScreeningImage, AiProviderUnavailableError, cloudModelVersion, InvalidScreeningImageError, runDentalModel, runTrainedModels, toScreeningModules } from './aiAnalysisService.js';
 import { getModelCard } from './modelEvaluation.js';
 import { buildPatientScreeningSummary } from './patientScreeningSummary.js';
 import { FIELD_WORKER_ROLES, getWorkerAccessiblePatient } from '../patient/workerPatientScope.js';
 
 export const aiRouter = Router();
-
-const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://127.0.0.1:8000';
 
 // Multer memory storage configured strictly for 8 MB, JPEG/PNG only
 const upload = multer({
@@ -335,10 +331,11 @@ aiRouter.post(
         throw new Error('The screening photo could not be stored securely. No result was saved.');
       }
 
-      // Compute standalone recommendation for Module A
+      // Compute recommendation from both trained models plus the cloud AI referral flag
+      const modules = toScreeningModules(analysis, imageRef);
       const combinedRec = computeCombinedRecommendation(
-        { label: aiResponseData.label, confidence: aiResponseData.confidence, referToSpecialist: aiResponseData.refer_to_specialist },
-        null,
+        { label: modules.moduleA.label, confidence: modules.moduleA.confidence, referToSpecialist: analysis.referToSpecialist },
+        modules.moduleB,
         null
       );
 
@@ -360,15 +357,7 @@ aiRouter.post(
         source: 'server',
         imageRef,
         imageQuality: aiResponseData.image_quality,
-        moduleA: {
-          label: aiResponseData.label,
-          confidence: aiResponseData.confidence,
-          probabilities: aiResponseData.probabilities || {},
-          modelVersion: aiResponseData.model_version,
-          source: 'server',
-          imageRef,
-          ...(aiResponseData.image_quality ? { imageQuality: aiResponseData.image_quality } : {}),
-        },
+        ...modules,
         combinedRecommendation: combinedRec,
         clinicianReview: { status: 'PENDING' },
         consentGiven: true,
@@ -432,29 +421,8 @@ aiRouter.post(
       const hospitalId = await validatePatientScreeningAccess(req, res, patientId, req.body.hospitalId);
       if (res.headersSent) return;
 
-      // 1. Forward to FastAPI Module B
-      let dentalData: any;
-      try {
-        const formData = new FormData();
-        formData.append('image', req.file.buffer, {
-          filename: req.file.originalname || 'dental.jpg',
-          contentType: req.file.mimetype,
-        });
-
-        const fastApiResponse = await axios.post(`${AI_SERVICE_URL}/predict/dental`, formData, {
-          headers: formData.getHeaders(),
-          timeout: 12000,
-        });
-
-        dentalData = fastApiResponse.data;
-      } catch (axiosErr: any) {
-        logger.error({ err: axiosErr.message }, 'Configured dental screening model is unavailable');
-        throw new AiProviderUnavailableError('Dental screening is temporarily unavailable. No result was saved; please try again when the screening service is online.');
-      }
-
-      if (dentalData?.is_placeholder === true) throw new AiProviderUnavailableError('The configured dental screening model is not trained and cannot analyze this image.');
-      if (dentalData?.image_quality?.ok === false) throw new InvalidScreeningImageError(dentalData.image_quality.reason || 'The image is not clear enough. Please capture it again.');
-      if (!Array.isArray(dentalData?.findings)) throw new AiProviderUnavailableError('The dental screening model did not return usable findings.');
+      // 1. Run the trained dental model (Module B)
+      const dentalData = await runDentalModel({ buffer: req.file.buffer, filename: req.file.originalname || 'dental.jpg', mimeType: req.file.mimetype });
 
       // 2. Store image in private storage
       let imageRef: string | undefined;
@@ -483,18 +451,15 @@ aiRouter.post(
           resourceType: 'ai_screening',
           ip: req.ip || '127.0.0.1',
           statusCode: 200,
-          metadata: { patientId, findingsCount: dentalData.findings?.length },
+          metadata: { patientId, findingsCount: dentalData.findings.length },
           simulation: true,
         });
       }
 
       res.envelope(
         {
-          findings: dentalData.findings,
-          seeDentistRecommended: dentalData.see_dentist_recommended,
-          modelVersion: dentalData.model_version,
-          isPlaceholder: dentalData.is_placeholder,
-          imageQuality: dentalData.image_quality,
+          ...dentalData,
+          isPlaceholder: false,
           imageRef,
           disclaimer: 'This AI result is a screening aid, not clinical confirmation. Please consult a dentist.',
         },
@@ -781,7 +746,7 @@ aiRouter.get('/screenings/:screeningId/summary', requireAuth, async (req: Reques
   }
 });
 
-// POST /api/ai/screenings/:screeningId/reanalyze — run the detailed Gemini analysis again on the stored photo.
+// POST /api/ai/screenings/:screeningId/reanalyze — run the detailed cloud AI analysis and both trained models again on the stored photo.
 // Creates a NEW screening record (reanalysisOf → original); the original record is never modified.
 aiRouter.post('/screenings/:screeningId/reanalyze', requireAuth, requireScreeningRole, async (req: Request, res: Response): Promise<void> => {
   try {
@@ -810,7 +775,7 @@ aiRouter.post('/screenings/:screeningId/reanalyze', requireAuth, requireScreenin
       res.envelopeError('IMAGE_UNAVAILABLE', 'The original photo is not available. Please take a new photo.', undefined, 409);
       return;
     }
-    if (!isGeminiConfigured()) {
+    if (!isAnyAiProviderConfigured()) {
       res.envelopeError('AI_PROVIDER_UNAVAILABLE', 'Detailed AI analysis is not configured on this server.', undefined, 503);
       return;
     }
@@ -819,21 +784,28 @@ aiRouter.post('/screenings/:screeningId/reanalyze', requireAuth, requireScreenin
     const chunks: Buffer[] = [];
     for await (const chunk of stream as AsyncIterable<Buffer | string>) chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
 
+    const image = { buffer: Buffer.concat(chunks), filename: (fileRecord as any).originalFilename || 'screening.jpg', mimeType: (fileRecord as any).mimeType || 'image/jpeg' };
     let gemini;
+    let trained;
     try {
-      gemini = await analyzeOralPhotoWithGemini({
-        imageBase64: Buffer.concat(chunks).toString('base64'),
-        mimeType: (fileRecord as any).mimeType || 'image/jpeg',
-        language: ['en', 'te', 'hi'].includes(req.body?.language) ? req.body.language : 'en',
-      });
+      [gemini, trained] = await Promise.all([
+        analyzeOralPhotoWithGemini({
+          imageBase64: image.buffer.toString('base64'),
+          mimeType: image.mimeType,
+          language: ['en', 'te', 'hi'].includes(req.body?.language) ? req.body.language : 'en',
+        }),
+        runTrainedModels(image),
+      ]);
     } catch (geminiError) {
-      logger.warn({ err: geminiError instanceof Error ? geminiError.message.slice(0, 200) : 'unknown' }, 'Gemini re-analysis failed');
+      logger.warn({ err: geminiError instanceof Error ? geminiError.message.slice(0, 200) : 'unknown' }, 'Cloud AI re-analysis failed');
       res.envelopeError('AI_PROVIDER_BUSY', 'The detailed AI service is busy right now. Please try again in a few minutes.', undefined, 503);
       return;
     }
 
-    const referToSpecialist = gemini.recommendedDoctor.urgency === 'urgent' || gemini.riskTier === 'high_risk_support';
-    const combinedRec = computeCombinedRecommendation({ label: gemini.riskTier, confidence: gemini.confidenceScore, referToSpecialist }, null, null);
+    const referToSpecialist = gemini.recommendedDoctor.urgency === 'urgent' || gemini.riskTier === 'high_risk_support' || Boolean(trained.oralModel?.referToSpecialist);
+    const modelVersion = cloudModelVersion(gemini);
+    const modules = toScreeningModules({ label: gemini.riskTier, confidence: gemini.confidenceScore, probabilities: {}, referToSpecialist, modelVersion, ...trained }, original.imageRef);
+    const combinedRec = computeCombinedRecommendation({ label: modules.moduleA.label, confidence: modules.moduleA.confidence, referToSpecialist }, modules.moduleB, null);
     const screening = await AiScreening.create({
       patientId: original.patientId,
       performedBy: { userId: req.user!.id, username: (req.user as any).username || req.user!.id, role: req.user!.role, fullName: (req.user as any).fullName },
@@ -842,11 +814,11 @@ aiRouter.post('/screenings/:screeningId/reanalyze', requireAuth, requireScreenin
       confidence: gemini.confidenceScore,
       probabilities: {},
       referToSpecialist,
-      modelVersion: `gemini-vision-${gemini.analyzedByModel}`,
+      modelVersion,
       source: 'server',
       imageRef: original.imageRef,
       imageQuality: original.imageQuality,
-      moduleA: { label: gemini.riskTier, confidence: gemini.confidenceScore, probabilities: {}, modelVersion: `gemini-vision-${gemini.analyzedByModel}`, source: 'server', imageRef: original.imageRef },
+      ...modules,
       combinedRecommendation: combinedRec,
       clinicianReview: { status: 'PENDING' },
       consentGiven: true,

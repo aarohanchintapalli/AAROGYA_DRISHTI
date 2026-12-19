@@ -42,7 +42,37 @@ function safeText(value: unknown, max = 1200): string | null {
   return text;
 }
 
+const RISK_ORDER: ScreeningRiskLevel[] = ['low', 'moderate', 'high'];
+
+/** Trained mouth-lining model class -> patient-safe group code (translated in the client) and the lowest risk level it allows. */
+const LESION_GROUP: Record<string, { group: 'typical' | 'irritation' | 'patch_to_monitor' | 'high_concern'; minRisk: ScreeningRiskLevel }> = {
+  normal: { group: 'typical', minRisk: 'low' },
+  benign_inflammatory: { group: 'irritation', minRisk: 'low' },
+  opmd: { group: 'patch_to_monitor', minRisk: 'moderate' },
+  suspected_malignant: { group: 'high_concern', minRisk: 'high' },
+};
+
+/** Patient-safe view of the two trained models' results. Internal class names are never returned. */
+export function describeTrainedModels(screening: any) {
+  const lesion = LESION_GROUP[String(screening?.moduleA?.label || '')];
+  const confidence = screening?.moduleA?.confidence;
+  const findings: any[] = Array.isArray(screening?.moduleB?.findings) ? screening.moduleB.findings : [];
+  return {
+    lesion: lesion ? { group: lesion.group, confidence: typeof confidence === 'number' ? confidence : null } : null,
+    dental: findings
+      .filter((item) => item?.label === 'caries' || item?.label === 'gingivitis')
+      .map((item) => ({ finding: item.label as 'caries' | 'gingivitis', flagged: Boolean(item.flagged) })),
+  };
+}
+
+/** The higher of the cloud AI level and the trained model level, so neither can hide a concern raised by the other. */
 export function riskLevelFor(screening: any): ScreeningRiskLevel {
+  const base = baseRiskLevel(screening);
+  const trained = LESION_GROUP[String(screening?.moduleA?.label || '')]?.minRisk || 'low';
+  return RISK_ORDER[Math.max(RISK_ORDER.indexOf(base), RISK_ORDER.indexOf(trained))];
+}
+
+function baseRiskLevel(screening: any): ScreeningRiskLevel {
   const tier = String(screening?.geminiAnalysis?.riskTier || screening?.geminiAnalysis?.riskCategory || screening?.label || '').toLowerCase();
   if (tier.includes('high')) return 'high';
   if (tier.includes('moderate') || tier.includes('medium')) return 'moderate';
@@ -75,6 +105,7 @@ export function buildPatientScreeningSummary(screening: any) {
     analyzedBy: detailed ? (typeof g.analyzedByModel === 'string' ? g.analyzedByModel : 'gemini') : (screening.modelVersion || null),
     lowConfidence: confidence !== null && confidence < 0.6,
     riskLevel,
+    trainedModels: describeTrainedModels(screening),
     summary: safeText(g.patientExplanation) || safeText(g.answerText),
     observedCondition: safeText(g.observedCondition, 400),
     findingType: category,

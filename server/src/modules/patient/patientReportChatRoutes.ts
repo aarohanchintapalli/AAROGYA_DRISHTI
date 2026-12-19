@@ -5,7 +5,7 @@ import { auditTag } from '../../middleware/auditTag.js';
 import { validate } from '../../middleware/validate.js';
 import { authorizeCapability } from '../auth/authorizationEngine.js';
 import { AiChatMessage } from '../assistant/aiChatMessageModel.js';
-import { generateChatResponseWithGemini, isGeminiConfigured } from '../assistant/geminiService.js';
+import { generateChatResponseWithGemini, isAnyAiProviderConfigured } from '../assistant/geminiService.js';
 import { User } from '../auth/userModel.js';
 import { logger } from '../../config/logger.js';
 
@@ -93,7 +93,7 @@ patientReportChatRouter.post(
         : language === 'hi'
           ? 'मैं इस DEMO AI स्क्रीनिंग रिपोर्ट के शब्दों को सरल भाषा में समझा सकता हूँ। यह चिकित्सीय निदान नहीं है। व्यक्तिगत देखभाल के लिए योग्य स्वास्थ्य कर्मी से बात करें।'
           : 'I can explain the wording in this DEMO AI screening report in plain language. Please speak with qualified health staff about personal care.';
-      if (isGeminiConfigured()) {
+      if (isAnyAiProviderConfigured()) {
         try {
           const generated = await generateChatResponseWithGemini({ message, conversationHistory: history, language, context });
           answerText = generated.answerText;

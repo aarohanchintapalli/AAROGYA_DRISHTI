@@ -6,7 +6,7 @@ import { Hospital } from '../hospital/hospitalModel.js';
 import { Camp } from '../camp/campModel.js';
 import { ASR_MANDALS, ASR_GRAM_PANCHAYATS, ASR_HEALTHCARE_FACILITIES } from '../reference/asrGeographyData.js';
 import {
-  isGeminiConfigured,
+  isAnyAiProviderConfigured,
   analyzeOralPhotoWithGemini,
   generateChatResponseWithGemini,
   OralPhotoAnalysisResult,
@@ -300,7 +300,7 @@ assistantRouter.post(
       // =========================================================================
       if (rawImage) {
         let photoResult: OralPhotoAnalysisResult;
-        if (isGeminiConfigured()) {
+        if (isAnyAiProviderConfigured()) {
           try {
             photoResult = await analyzeOralPhotoWithGemini({
               imageBase64: rawImage,
@@ -334,7 +334,7 @@ assistantRouter.post(
       // =========================================================================
       // CASE 2: Live Conversational AI Generation via Gemini (if configured)
       // =========================================================================
-      if (!response && isGeminiConfigured() && rawInput) {
+      if (!response && isAnyAiProviderConfigured() && rawInput) {
         try {
           const geminiResult = await generateChatResponseWithGemini({
             message: rawInput,
@@ -1470,7 +1470,7 @@ assistantRouter.post(
       }
 
       let result: OralPhotoAnalysisResult;
-      if (isGeminiConfigured()) {
+      if (isAnyAiProviderConfigured()) {
         try {
           result = await analyzeOralPhotoWithGemini({
             imageBase64: base64,

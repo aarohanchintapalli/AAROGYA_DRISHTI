@@ -295,6 +295,9 @@ Before demoing, verify the browser Network tab shows API requests going to the i
 | `SIMULATION_MODE` | Demo-mode behavior | Keep enabled for demo data. |
 | `AI_SERVICE_URL` | Optional Python inference service | Defaults to local loopback. |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | Assistant/vision provider | Optional server-side secret; never expose in the client. |
+| `XAI_API_KEY`, `XAI_MODEL` | Grok, used when Gemini fails | Optional server-side secret; never expose in the client. |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_AI_MODEL` | Cloudflare Workers AI, used when Gemini and Grok fail | Optional server-side secret; never expose in the client. |
+| `AI_PROVIDER_ORDER` | Order the cloud AI providers are tried in | Default `gemini,grok,cloudflare`. |
 | `DAILY_API_KEY`, `DAILY_DOMAIN` | Video provider | Optional; video remains unavailable without valid server configuration. |
 | `VIDEO_CONFIG_ENCRYPTION_KEY` | Encrypt saved provider configuration | Keep persistent and private if admin-configured provider credentials are used. |
 | Storage provider variables | Cloud/local private file storage | Select and configure one private storage approach; never publish patient uploads. |

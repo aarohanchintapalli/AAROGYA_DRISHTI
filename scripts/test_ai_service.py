@@ -91,7 +91,7 @@ def run_tests():
     data_dental = resp_dental.json()
     assert data_dental["image_quality"]["ok"] is True
     assert "findings" in data_dental
-    assert len(data_dental["findings"]) == 5
+    assert [f["label"] for f in data_dental["findings"]] == ["caries", "gingivitis"]
     for finding in data_dental["findings"]:
         assert "label" in finding
         assert "probability" in finding

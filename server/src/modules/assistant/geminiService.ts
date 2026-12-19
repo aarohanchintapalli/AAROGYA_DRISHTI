@@ -1,5 +1,7 @@
-import { logger } from '../../config/logger.js';
 import { detectLanguageFromText } from './assistantRoutes.js';
+import { AiProviderName, requestAiJson } from './aiProviders.js';
+
+export { getGeminiModelChain, getGeminiModelName, isAnyAiProviderConfigured, isGeminiConfigured } from './aiProviders.js';
 
 export interface DoctorRecommendation {
   specialty: string;
@@ -36,6 +38,7 @@ export interface OralPhotoAnalysisResult {
   suggestedActions: string[];
   disclaimer: string;
   analyzedByModel: string;
+  analyzedByProvider?: AiProviderName;
 }
 
 export interface GeminiChatMessage {
@@ -91,104 +94,8 @@ const ORAL_HEALTH_INFORMATION_SOURCES = [
 ];
 
 /**
- * Checks if the Gemini API Key is configured in environment
- */
-export function isGeminiConfigured(): boolean {
-  const key = process.env.GEMINI_API_KEY;
-  return Boolean(key && key.trim().length > 0);
-}
-
-/**
- * Gets the configured model name or defaults to gemini-flash-lite-latest
- */
-export function getGeminiModelName(): string {
-  const model = process.env.GEMINI_MODEL?.trim();
-  // Respect the configured model; only retired 1.5 names fall back to the default.
-  if (!model || model.startsWith('gemini-1.5')) {
-    return 'gemini-flash-lite-latest';
-  }
-  return model;
-}
-
-/**
- * Calls the configured Gemini model using native fetch and a bounded timeout.
- */
-/** Ordered list of models to try: configured model first, then GEMINI_FALLBACK_MODELS (comma-separated). */
-export function getGeminiModelChain(): string[] {
-  const fallbacks = (process.env.GEMINI_FALLBACK_MODELS ?? 'gemini-3.5-flash,gemini-flash-latest,gemini-flash-lite-latest')
-    .split(',').map((item) => item.trim()).filter((item) => item && !item.startsWith('gemini-1.5'));
-  return Array.from(new Set([getGeminiModelName(), ...fallbacks]));
-}
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
-
-/** Concatenates the answer text, skipping "thought" parts emitted by thinking models. */
-function extractCandidateText(responseJson: any): string {
-  const parts: any[] = responseJson?.candidates?.[0]?.content?.parts || [];
-  return parts.filter((part) => typeof part?.text === 'string' && !part.thought).map((part) => part.text).join('').trim();
-}
-
-/**
- * Calls Gemini with retries and a model fallback chain.
- * Overloaded (503), rate-limited (429) and timed-out calls are retried with backoff, then the next model is tried.
- * The API key travels in the x-goog-api-key header so it never appears in URLs or logs.
- */
-async function callGeminiApi(payload: any): Promise<{ json: any; model: string }> {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured');
-  }
-
-  const attemptsPerModel = Math.max(1, Number(process.env.GEMINI_ATTEMPTS_PER_MODEL || 2));
-  const deadline = Date.now() + Math.max(15_000, Number(process.env.GEMINI_TOTAL_BUDGET_MS || 110_000));
-  let lastError: Error | null = null;
-
-  for (const model of getGeminiModelChain()) {
-    for (let attempt = 1; attempt <= attemptsPerModel; attempt += 1) {
-      const remaining = deadline - Date.now();
-      if (remaining < 3_000) throw lastError || new Error('Gemini analysis time budget exhausted');
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-      const controller = new AbortController();
-      const timeoutMs = Math.min(45_000, remaining);
-      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
-      try {
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-          body: JSON.stringify(payload),
-          signal: controller.signal,
-        });
-        clearTimeout(timeoutId);
-
-        if (res.ok) return { json: await res.json(), model };
-
-        const errText = await res.text();
-        lastError = new Error(`Gemini API returned HTTP ${res.status} on ${model}: ${errText.slice(0, 180)}`);
-        logger.warn({ status: res.status, model, attempt }, 'Gemini model request failed');
-        if (res.status === 404) break; // model unavailable for this key: try the next model
-        if (!RETRYABLE_STATUS.has(res.status)) throw lastError; // 400/401/403: retrying will not help
-      } catch (err: any) {
-        clearTimeout(timeoutId);
-        if (err?.name === 'AbortError') {
-          lastError = new Error(`Gemini API call timed out after ${Math.round(timeoutMs / 1000)} seconds on ${model}`);
-          logger.warn({ model, attempt }, 'Gemini model call timed out');
-        } else if (err instanceof Error && /HTTP (400|401|403)/.test(err.message)) {
-          throw err;
-        } else {
-          lastError = err instanceof Error ? err : new Error(String(err));
-        }
-      }
-      if (attempt < attemptsPerModel) await sleep(1_200 * attempt + Math.floor(Math.random() * 400));
-    }
-  }
-
-  throw lastError || new Error('All Gemini candidate models failed');
-}
-
-/**
  * Multimodal Visual Analysis of Oral Cavity Photo
+ * Uses Gemini first, then Grok and Cloudflare when they are configured.
  * Evaluates lesion features, suggests which doctor/specialist to consult,
  * recommends referral hospital in ASR district, and produces Telugu/Hindi/English speechText.
  */
@@ -252,52 +159,15 @@ Respond only with valid JSON matching this structure:
   "suggestedActions": ["Book a clinician visit"]
 }`;
 
-  const payload = {
-    contents: [
-      {
-        role: 'user',
-        parts: [
-          {
-            text: `Review this oral photo for screening support only. Patient notes: "${patientNote || 'No additional notes provided'}". Describe the visible features in detail and suggest a clinician type for an in-person review.`,
-          },
-          {
-            inlineData: {
-              mimeType,
-              data: cleanBase64,
-            },
-          },
-        ],
-      },
-    ],
-    generationConfig: {
-      temperature: 0.2,
-      maxOutputTokens: 6144,
-      responseMimeType: 'application/json',
-    },
-    systemInstruction: {
-      parts: [{ text: systemPrompt }],
-    },
-  };
-
-  // A truncated or malformed JSON answer is retried once (the call itself already retries overloads).
-  let parsed: any;
-  let usedModel = getGeminiModelName();
-  let lastParseError: Error | null = null;
-  for (let attempt = 1; attempt <= 2 && !parsed; attempt += 1) {
-    const { json: responseJson, model } = await callGeminiApi(payload);
-    usedModel = model;
-    const textOutput = extractCandidateText(responseJson);
-    try {
-      if (!textOutput) throw new Error('Gemini returned an empty response for oral photo analysis');
-      const candidate = JSON.parse(textOutput.replace(/^```(?:json)?\s*|\s*```$/g, ''));
-      validateOralAnalysis(candidate);
-      parsed = candidate;
-    } catch (parseError) {
-      lastParseError = parseError instanceof Error ? parseError : new Error(String(parseError));
-      logger.warn({ model, attempt, err: lastParseError.message.slice(0, 160) }, 'Gemini oral analysis response unusable');
-    }
-  }
-  if (!parsed) throw lastParseError || new Error('Gemini returned an unusable oral photo analysis');
+  const { parsed, provider, model: usedModel } = await requestAiJson({
+    system: systemPrompt,
+    turns: [{
+      role: 'user',
+      text: `Review this oral photo for screening support only. Patient notes: "${patientNote || 'No additional notes provided'}". Describe the visible features in detail and suggest a clinician type for an in-person review.`,
+    }],
+    image: { mimeType, base64: cleanBase64 },
+    maxOutputTokens: 6144,
+  }, validateOralAnalysis);
 
   const patientExplanation = safeText(
     typeof parsed.patientExplanation === 'string' && parsed.patientExplanation.trim() ? parsed.patientExplanation : parsed.answerText,
@@ -346,28 +216,29 @@ Respond only with valid JSON matching this structure:
     disclaimer:
       'DEMO AI SCREENING SUPPORT ONLY — CONTAINS NO CONFIRMED CLINICAL FINDINGS. REQUIRES IN-PERSON CLINICIAN REVIEW.',
     analyzedByModel: usedModel,
+    analyzedByProvider: provider,
   };
 }
 
-/** Structural validation of the Gemini JSON (throws on unusable responses). */
+/** Structural validation of the AI JSON (throws on unusable responses). */
 function validateOralAnalysis(parsed: any): void {
   const validRiskTiers = ['low_risk_support', 'moderate_risk_support', 'high_risk_support'];
   const validCategories = ['white_lesion', 'red_lesion', 'ulcerative', 'pigmented', 'dental_caries', 'benign_mucosa', 'other'];
   const validUrgencies = ['routine', 'priority', 'urgent'];
   if (!parsed || !validRiskTiers.includes(parsed.riskTier) || !validCategories.includes(parsed.conditionCategory)) {
-    throw new Error('Gemini returned an incomplete screening support response.');
+    throw new Error('The AI provider returned an incomplete screening support response.');
   }
   if (typeof parsed.confidenceScore !== 'number' || !Number.isFinite(parsed.confidenceScore) || parsed.confidenceScore < 0 || parsed.confidenceScore > 1) {
-    throw new Error('Gemini returned an invalid confidence value.');
+    throw new Error('The AI provider returned an invalid confidence value.');
   }
   if (!parsed.recommendedDoctor || typeof parsed.recommendedDoctor.specialty !== 'string' || !parsed.recommendedDoctor.specialty.trim()) {
-    throw new Error('Gemini did not provide a clinician navigation suggestion.');
+    throw new Error('The AI provider did not provide a clinician navigation suggestion.');
   }
   if (!validUrgencies.includes(parsed.recommendedDoctor.urgency) || typeof parsed.recommendedDoctor.timelineDays !== 'number' || !Number.isFinite(parsed.recommendedDoctor.timelineDays) || parsed.recommendedDoctor.timelineDays < 0) {
-    throw new Error('Gemini returned an invalid follow-up suggestion.');
+    throw new Error('The AI provider returned an invalid follow-up suggestion.');
   }
   if (typeof parsed.observedCondition !== 'string' || typeof parsed.answerText !== 'string' || typeof parsed.speechText !== 'string') {
-    throw new Error('Gemini returned an incomplete screening support response.');
+    throw new Error('The AI provider returned an incomplete screening support response.');
   }
 }
 
@@ -428,43 +299,16 @@ Respond ONLY with a valid JSON object matching:
   }
 }`;
 
-  // Build Gemini contents array from conversation turns
-  const contents: any[] = [];
-
-  const recentHistory = conversationHistory.slice(-6);
-  for (const turn of recentHistory) {
-    contents.push({
-      role: turn.role === 'user' ? 'user' : 'model',
-      parts: [{ text: turn.text }],
-    });
-  }
-
-  // Current turn
-  contents.push({
-    role: 'user',
-    parts: [{ text: message }],
+  const { parsed } = await requestAiJson({
+    system: systemPrompt,
+    turns: [
+      ...conversationHistory.slice(-6).map((turn) => ({ role: turn.role === 'user' ? 'user' as const : 'assistant' as const, text: turn.text })),
+      { role: 'user' as const, text: message },
+    ],
+    maxOutputTokens: 900,
+  }, (answer) => {
+    if (!answer || typeof answer !== 'object') throw new Error('The AI provider returned an incomplete chat response.');
   });
-
-  const payload = {
-    contents,
-    generationConfig: {
-      temperature: 0.3,
-      maxOutputTokens: 900,
-      responseMimeType: 'application/json',
-    },
-    systemInstruction: {
-      parts: [{ text: systemPrompt }],
-    },
-  };
-
-  const { json: responseJson } = await callGeminiApi(payload);
-  const textOutput = extractCandidateText(responseJson);
-
-  if (!textOutput) {
-    throw new Error('Gemini returned an empty conversational response');
-  }
-
-  const parsed = JSON.parse(textOutput);
 
   return {
     answerText: parsed.answerText || 'I am here to guide your oral health navigation. Please consult a medical officer at your nearest PHC.',

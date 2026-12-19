@@ -1,6 +1,7 @@
 {
-  "version": "2.0.0",
+  "version": "4.1.0",
   "classes": [
+    "normal",
     "benign_inflammatory",
     "opmd",
     "suspected_malignant"
@@ -11,6 +12,5 @@
     "osmf",
     "non_healing_ulcer"
   ],
-  "confidence_threshold": 0.60
+  "confidence_threshold": 0.6
 }
-

@@ -13,7 +13,8 @@ import { ClinicalAssessment } from './clinicalAssessmentModel.js';
 import { ReportService } from '../report/reportService.js';
 import { getAuthorizedFile } from '../storage/storageService.js';
 import { Consent } from '../consent/consentModel.js';
-import { analyzeOralScreeningImage, AiProviderUnavailableError, InvalidScreeningImageError } from '../ai/aiAnalysisService.js';
+import { analyzeOralScreeningImage, AiProviderUnavailableError, InvalidScreeningImageError, toScreeningModules } from '../ai/aiAnalysisService.js';
+import { describeTrainedModels } from '../ai/patientScreeningSummary.js';
 import { AuditLog } from '../audit/auditModel.js';
 import crypto from 'crypto';
 
@@ -281,6 +282,7 @@ screeningRouter.post(
         imageQuality: analysis.imageQuality,
         modelVersion: analysis.modelVersion,
         geminiAnalysis: analysis.geminiAnalysis,
+        trainedModels: describeTrainedModels(toScreeningModules(analysis)),
         disclaimer: 'DEMO AI screening support only. A qualified clinician must review the result.',
         simulationBanner: '\u26a0\ufe0f SIMULATION SYSTEM \u2014 DEMO DATA ONLY \u2014 NOT FOR CLINICAL USE',
       }, 'DEMO AI screening support analysis completed.');
