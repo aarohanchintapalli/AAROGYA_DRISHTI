@@ -93,20 +93,14 @@ describe('AI Engine Extended: Multi-Disease (Modules A, B, C & Combined Report)'
       expect(config.labels).toEqual([
         'caries',
         'gingivitis',
-        'calculus',
-        'plaque_soft_deposit',
-        'discoloration',
       ]);
-      expect(config.thresholds.caries).toBe(0.5);
-      expect(config.thresholds.gingivitis).toBe(0.45);
+      expect(config.thresholds.caries).toBe(0.037);
+      expect(config.thresholds.gingivitis).toBe(0.029);
 
       // Verify Sigmoid thresholding calculation
       const simulatedProbabilities = {
-        caries: 0.72, // >= 0.50 -> Flagged
-        gingivitis: 0.46, // >= 0.45 -> Flagged
-        calculus: 0.22, // < 0.50 -> Not flagged
-        plaque_soft_deposit: 0.15, // < 0.50 -> Not flagged
-        discoloration: 0.58, // >= 0.55 -> Flagged (cosmetic, not urgent)
+        caries: 0.72, // >= 0.037 -> Flagged
+        gingivitis: 0.02, // < 0.029 -> Not flagged
       };
 
       const findings = config.labels.map((label: string) => {
@@ -118,11 +112,9 @@ describe('AI Engine Extended: Multi-Disease (Modules A, B, C & Combined Report)'
 
       const cariesFinding = findings.find((f: any) => f.label === 'caries');
       const gingivitisFinding = findings.find((f: any) => f.label === 'gingivitis');
-      const calculusFinding = findings.find((f: any) => f.label === 'calculus');
 
       expect(cariesFinding.flagged).toBe(true);
-      expect(gingivitisFinding.flagged).toBe(true);
-      expect(calculusFinding.flagged).toBe(false);
+      expect(gingivitisFinding.flagged).toBe(false);
     });
   });
 

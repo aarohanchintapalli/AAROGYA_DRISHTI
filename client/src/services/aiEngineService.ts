@@ -95,13 +95,11 @@ const MEAN = [0.485, 0.456, 0.406];
 const STD = [0.229, 0.224, 0.225];
 
 const DEFAULT_LESION_CLASSES = ['normal', 'benign_inflammatory', 'opmd', 'suspected_malignant'];
-const DEFAULT_DENTAL_LABELS = ['caries', 'gingivitis', 'calculus', 'plaque_soft_deposit', 'discoloration'];
+// Must match the output order of /models/dental_model.onnx and ai_service/config/dental_thresholds.json
+const DEFAULT_DENTAL_LABELS = ['caries', 'gingivitis'];
 const DEFAULT_DENTAL_THRESHOLDS: Record<string, number> = {
-  caries: 0.50,
-  gingivitis: 0.45,
-  calculus: 0.50,
-  plaque_soft_deposit: 0.50,
-  discoloration: 0.55,
+  caries: 0.037,
+  gingivitis: 0.029,
 };
 
 let oralSession: ort.InferenceSession | null = null;
@@ -326,7 +324,7 @@ async function runOnDeviceMucosalInference(canvas: HTMLCanvasElement, imageQuali
       confidence,
       probabilities: probMap,
       referToSpecialist,
-      modelVersion: 'v2.0.0-onnx-on-device',
+      modelVersion: 'v4.1.0-onnx-on-device',
       source: 'on-device',
       imageQuality,
       is_placeholder: false,
@@ -383,7 +381,7 @@ async function runOnDeviceDentalInference(canvas: HTMLCanvasElement, imageQualit
     return {
       findings,
       seeDentistRecommended: anyFlagged,
-      modelVersion: 'v2.0.0-dental-onnx-on-device',
+      modelVersion: 'v4.0.0-dental-onnx-on-device',
       source: 'on-device',
       imageQuality,
       is_placeholder: false,
@@ -420,7 +418,7 @@ export async function analyzeMucosalLesion(
   if (navigator.onLine && !effectiveToken) throw new Error('Sign in again to analyze and save this screening.');
   if (navigator.onLine && effectiveToken) {
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 65000);
+    const timeoutId = window.setTimeout(() => controller.abort(), 125000);
     try {
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
       if (!blob) throw new Error('The screening image could not be prepared. Please choose it again.');
@@ -444,12 +442,14 @@ export async function analyzeMucosalLesion(
       }
       const d = payload?.data || payload;
       if (d?.isPlaceholder || d?.is_placeholder) throw new Error('The configured screening model is not available for analysis.');
+      // Show the trained model's own class and probabilities; the cloud AI description stays in geminiAnalysis.
+      const trained = DEFAULT_LESION_CLASSES.includes(d.moduleA?.label) ? d.moduleA : d;
       return {
-        label: d.label,
-        confidence: d.confidence,
-        probabilities: d.probabilities || {},
+        label: trained.label,
+        confidence: trained.confidence,
+        probabilities: trained.probabilities || {},
         referToSpecialist: d.referToSpecialist,
-        modelVersion: d.modelVersion,
+        modelVersion: trained.modelVersion,
         source: 'server',
         imageQuality: d.imageQuality || quality,
         imageRef: d.imageRef,
@@ -485,7 +485,7 @@ export async function analyzeDentalFindings(
   if (navigator.onLine && !effectiveToken) throw new Error('Sign in again to analyze and save this screening.');
   if (navigator.onLine && effectiveToken) {
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 65000);
+    const timeoutId = window.setTimeout(() => controller.abort(), 125000);
     try {
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
       if (!blob) throw new Error('The dental image could not be prepared. Please choose it again.');

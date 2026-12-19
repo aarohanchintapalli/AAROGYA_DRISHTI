@@ -8,7 +8,7 @@
  * 3. Never intercepts or caches mutating requests (POST/PUT/PATCH/DELETE) or sensitive patient/auth routes.
  */
 
-const CACHE_NAME = 'aarogya-drishti-v2-shell';
+const CACHE_NAME = 'aarogya-drishti-v3-shell';
 const REFERENCE_CACHE_NAME = 'aarogya-drishti-v2-reference';
 
 const APP_SHELL_ASSETS = [

@@ -9,11 +9,16 @@ export interface ModelCard {
   modelVersion?: string; datasetDescription?: string; sampleSize?: number; evaluatedAt?: string;
   accuracy?: number; sensitivity?: number; specificity?: number; notes?: string;
 }
+export interface TrainedModels {
+  lesion: { group: 'typical' | 'irritation' | 'patch_to_monitor' | 'high_concern'; confidence: number | null } | null;
+  dental: Array<{ finding: 'caries' | 'gingivitis'; flagged: boolean }>;
+}
 export interface ScreeningSummary {
   screeningId: string; createdAt: string; reanalysisOf: string | null; imageRef: string | null;
   analysisSource: 'detailed' | 'basic'; analyzedBy: string | null; lowConfidence: boolean;
   riskLevel: 'low' | 'moderate' | 'high'; summary: string | null; observedCondition: string | null;
   findingType: string | null; findingTypeLabel: string | null; anatomicalSite: string | null;
+  trainedModels: TrainedModels;
   visualFindings: string[]; imageObservation: string | null;
   possibleConditions: string[]; possibleCauses: string[]; reasons: string[]; warningSigns: string[];
   thingsToAvoid: string[]; whatToTellDoctor: string[]; whenToSeekReview: string[];
@@ -148,6 +153,16 @@ export const ScreeningResultView: React.FC<{ t: Translate; lang: LanguageCode; s
             </dl>
             {summary.visualFindings.length > 0 ? <Bullets items={summary.visualFindings} /> : summary.observedCondition ? <p>{summary.observedCondition}</p> : null}
             {summary.imageObservation && <p className="adp-muted" style={{ marginTop: 10 }}>{summary.imageObservation}</p>}
+          </Section>
+        )}
+
+        {(summary.trainedModels.lesion || summary.trainedModels.dental.length > 0) && (
+          <Section icon="scan" title={t('result.trainedTitle')}>
+            <dl className="adp-kv">
+              {summary.trainedModels.lesion && <><dt>{t('result.trainedLining')}</dt><dd>{t(`result.group_${summary.trainedModels.lesion.group}`)} ({pct(summary.trainedModels.lesion.confidence)})</dd></>}
+              {summary.trainedModels.dental.map((item) => <React.Fragment key={item.finding}><dt>{t(`result.dental_${item.finding}`)}</dt><dd>{t(item.flagged ? 'result.dentalFlagged' : 'result.dentalNotFlagged')}</dd></React.Fragment>)}
+            </dl>
+            <p className="adp-muted" style={{ marginTop: 10 }}>{t('result.trainedNote')}</p>
           </Section>
         )}
 

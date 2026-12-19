@@ -20,7 +20,7 @@ import { StoredFile } from '../storage/storageModel.js';
 import { validateMagicBytes } from '../storage/magicBytes.js';
 import { Consent } from '../consent/consentModel.js';
 import { AiScreening } from '../ai/aiScreeningModel.js';
-import { analyzeOralScreeningImage } from '../ai/aiAnalysisService.js';
+import { analyzeOralScreeningImage, toScreeningModules } from '../ai/aiAnalysisService.js';
 import { computeCombinedRecommendation } from '../ai/aiRoutes.js';
 import { buildPatientScreeningSummary } from '../ai/patientScreeningSummary.js';
 import { runInTransaction } from '../../utils/transaction.js';
@@ -393,7 +393,8 @@ consultationSessionRouter.post('/captures/:captureId/analyze', requireAuth, auth
     } catch (analysisError: any) {
       return res.status(analysisError?.statusCode || 503).envelopeError(analysisError?.code || 'AI_PROVIDER_BUSY', analysisError?.message || 'AI analysis is unavailable right now.', undefined, analysisError?.statusCode || 503);
     }
-    const combined = computeCombinedRecommendation({ label: analysis.label, confidence: analysis.confidence, referToSpecialist: analysis.referToSpecialist }, null, null);
+    const modules = toScreeningModules(analysis, capture.fileId);
+    const combined = computeCombinedRecommendation({ label: modules.moduleA.label, confidence: modules.moduleA.confidence, referToSpecialist: analysis.referToSpecialist }, modules.moduleB, null);
     const screening = await AiScreening.create({
       patientId: capture.patientId,
       performedBy: { userId: caller.userId, username: caller.userId, role: caller.role, fullName: caller.name },
@@ -406,7 +407,7 @@ consultationSessionRouter.post('/captures/:captureId/analyze', requireAuth, auth
       source: 'server',
       imageRef: capture.fileId,
       imageQuality: analysis.imageQuality,
-      moduleA: { label: analysis.label, confidence: analysis.confidence, probabilities: analysis.probabilities || {}, modelVersion: analysis.modelVersion, source: 'server', imageRef: capture.fileId },
+      ...modules,
       combinedRecommendation: combined,
       clinicianReview: { status: 'PENDING' },
       consentGiven: true,

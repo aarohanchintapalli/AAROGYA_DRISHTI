@@ -1034,7 +1034,7 @@ export const AiOralHealthEngine: React.FC<AiOralHealthEngineProps> = ({
                 DEMO AI · dental image screening support
               </div>
               <p style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', margin: '0 0 12px' }}>
-                Multi-label model evaluates Caries, Gingivitis, Calculus, Plaque, and Discoloration independently with thresholding.
+                Multi-label model evaluates Caries and Gingivitis independently with thresholding. Calculus, plaque and discoloration are not assessed.
               </p>
 
               {dentalResult ? (
@@ -1058,7 +1058,7 @@ export const AiOralHealthEngine: React.FC<AiOralHealthEngineProps> = ({
                             {f.label.replace('_', ' ')}
                           </strong>
                           <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', display: 'block' }}>
-                            Prob: {(f.probability * 100).toFixed(1)}% (Threshold: {(f.threshold * 100).toFixed(0)}%)
+                            Prob: {(f.probability * 100).toFixed(1)}% (Threshold: {(f.threshold * 100).toFixed(1)}%)
                           </span>
                         </div>
                         <span
@@ -1091,7 +1091,7 @@ export const AiOralHealthEngine: React.FC<AiOralHealthEngineProps> = ({
                     }}
                   >
                     {dentalResult.seeDentistRecommended
-                      ? '🦷 Dental Care Advised: Active caries / gingivitis / calculus flagged. Dentist visit recommended.'
+                      ? '🦷 Dental Care Advised: Possible caries / gingivitis flagged. Dentist visit recommended.'
                       : '✓ Routine Dentition: No urgent dental pathology flagged.'}
                   </div>
 

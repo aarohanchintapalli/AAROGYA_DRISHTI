@@ -478,3 +478,4 @@ Doctor sidebar destinations now remain under `/doctor/:section` (queue, appointm
 # Patient records requirement update — 2026-11-13
 
 Owner-requested exact patient-ID lookup across facilities: implemented in `patientRecordsRoutes.ts` and `PatientRecordsPage.tsx`, with English/Telugu/Hindi labels. Requires an active verified doctor and audits reads; file requests must match the patient. Existing write scope is retained. Regression coverage: `server/tests/doctorRecordsAndCaptures.test.ts` (cross-facility reads, audit history, unknown ID, authentication, verification and file/patient matching).
+- 2026-12-19 Both trained models run on every screening photo alongside cloud AI, with Gemini → Grok → Cloudflare fallback → `server/src/modules/ai/aiAnalysisService.ts`, `server/src/modules/assistant/aiProviders.ts`, `patientScreeningSummary.ts`; UI `ScreeningPage.tsx`, `PatientRecordsPage.tsx`; tests `aiProvidersAndTrainedModels.test.ts`.

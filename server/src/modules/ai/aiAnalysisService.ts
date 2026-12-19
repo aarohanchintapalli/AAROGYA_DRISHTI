@@ -1,18 +1,40 @@
 import axios from 'axios';
 import FormData from 'form-data';
 import { logger } from '../../config/logger.js';
-import { analyzeOralPhotoWithGemini, isGeminiConfigured, OralPhotoAnalysisResult } from '../assistant/geminiService.js';
+import { analyzeOralPhotoWithGemini, isAnyAiProviderConfigured, OralPhotoAnalysisResult } from '../assistant/geminiService.js';
 
-const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://127.0.0.1:8000';
+// Read on each call: server.ts loads .env only after this module has been imported.
+const aiServiceUrl = () => (process.env.AI_SERVICE_URL?.trim() || 'http://127.0.0.1:8000').replace(/\/+$/, '');
 
-export interface OralImageAnalysis {
+export interface ScreeningImageQuality {
+  ok: boolean;
+  reason?: string | null;
+  blurScore?: number;
+  brightness?: number;
+}
+
+export interface OralModelResult {
   label: string;
   confidence: number;
   probabilities: Record<string, number>;
   referToSpecialist: boolean;
   modelVersion: string;
-  imageQuality?: { ok: boolean; reason?: string | null; blurScore?: number; brightness?: number };
+  imageQuality?: ScreeningImageQuality;
+}
+
+export interface DentalModelResult {
+  findings: Array<{ label: string; probability: number; threshold: number; flagged: boolean }>;
+  seeDentistRecommended: boolean;
+  modelVersion: string;
+  imageQuality?: ScreeningImageQuality;
+}
+
+export interface OralImageAnalysis extends OralModelResult {
   geminiAnalysis?: OralPhotoAnalysisResult;
+  /** Result of the trained mouth-lining model, when it could read the photo. */
+  oralModel?: OralModelResult;
+  /** Result of the trained dental model on the same photo, when it could read the photo. */
+  dentalModel?: DentalModelResult;
 }
 
 export class AiProviderUnavailableError extends Error {
@@ -25,78 +47,147 @@ export class InvalidScreeningImageError extends Error {
   readonly code = 'IMAGE_QUALITY_REJECTED';
 }
 
-function validateModelResult(data: any): OralImageAnalysis {
+interface ScreeningImage {
+  buffer: Buffer;
+  filename: string;
+  mimeType: string;
+}
+
+const isFraction = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1;
+
+function toImageQuality(quality: any): { imageQuality?: ScreeningImageQuality } {
+  if (!quality) return {};
+  return { imageQuality: {
+    ok: Boolean(quality.ok),
+    reason: quality.reason ?? null,
+    ...(typeof quality.blur_score === 'number' ? { blurScore: quality.blur_score } : {}),
+    ...(typeof quality.brightness === 'number' ? { brightness: quality.brightness } : {}),
+  } };
+}
+
+/** Sends the photo to the trained-model service and rejects placeholder models and unreadable photos. */
+async function callModelService(path: string, image: ScreeningImage, unavailableMessage: string): Promise<any> {
+  let data: any;
+  try {
+    const formData = new FormData();
+    formData.append('image', image.buffer, { filename: image.filename || 'screening.jpg', contentType: image.mimeType });
+    const response = await axios.post(`${aiServiceUrl()}${path}`, formData, {
+      headers: formData.getHeaders(),
+      timeout: 20000,
+      maxBodyLength: 9 * 1024 * 1024,
+    });
+    data = response.data;
+  } catch (error) {
+    logger.error({ path, err: axios.isAxiosError(error) ? error.message : 'Invalid model response' }, 'Trained screening model service is unavailable');
+    throw new AiProviderUnavailableError(unavailableMessage);
+  }
   if (data?.is_placeholder === true || data?.isPlaceholder === true) {
     throw new AiProviderUnavailableError('The configured screening model is not trained and cannot analyze this image.');
   }
   if (data?.image_quality?.ok === false) {
     throw new InvalidScreeningImageError(data.image_quality.reason || 'The image is not clear enough. Please capture it again.');
   }
+  return data;
+}
+
+/** Module A: trained mouth-lining model (normal, benign_inflammatory, opmd, suspected_malignant). */
+export async function runOralModel(image: ScreeningImage): Promise<OralModelResult> {
+  const data = await callModelService('/predict', image, 'Oral screening is temporarily unavailable. No result was saved; please try again when the screening service is online.');
   if (typeof data?.label !== 'string' || !data.label.trim()) {
     throw new AiProviderUnavailableError('The screening model did not return a usable result.');
   }
-  if (typeof data?.confidence !== 'number' || !Number.isFinite(data.confidence) || data.confidence < 0 || data.confidence > 1) {
+  if (!isFraction(data.confidence)) {
     throw new AiProviderUnavailableError('The screening model did not return a valid confidence value.');
   }
-
   return {
     label: data.label,
     confidence: data.confidence,
     probabilities: data.probabilities && typeof data.probabilities === 'object' ? data.probabilities : {},
     referToSpecialist: Boolean(data.refer_to_specialist),
     modelVersion: String(data.model_version || 'configured-screening-model'),
-    ...(data.image_quality ? { imageQuality: {
-      ok: Boolean(data.image_quality.ok),
-      reason: data.image_quality.reason ?? null,
-      ...(typeof data.image_quality.blur_score === 'number' ? { blurScore: data.image_quality.blur_score } : {}),
-      ...(typeof data.image_quality.brightness === 'number' ? { brightness: data.image_quality.brightness } : {}),
-    } } : {}),
+    ...toImageQuality(data.image_quality),
   };
 }
 
-export async function analyzeOralScreeningImage(input: {
-  buffer: Buffer;
-  filename: string;
-  mimeType: string;
+/** Module B: trained dental model (caries, gingivitis). */
+export async function runDentalModel(image: ScreeningImage): Promise<DentalModelResult> {
+  const data = await callModelService('/predict/dental', image, 'Dental screening is temporarily unavailable. No result was saved; please try again when the screening service is online.');
+  const findings = Array.isArray(data?.findings) ? data.findings : null;
+  if (!findings || !findings.every((item: any) => typeof item?.label === 'string' && isFraction(item.probability) && isFraction(item.threshold))) {
+    throw new AiProviderUnavailableError('The dental screening model did not return usable findings.');
+  }
+  return {
+    findings: findings.map((item: any) => ({ label: item.label, probability: item.probability, threshold: item.threshold, flagged: Boolean(item.flagged) })),
+    seeDentistRecommended: Boolean(data.see_dentist_recommended),
+    modelVersion: String(data.model_version || 'configured-dental-model'),
+    ...toImageQuality(data.image_quality),
+  };
+}
+
+/** Both trained models on one photo. A model that fails is left out; `oralError` says why the oral model has no result. */
+export async function runTrainedModels(image: ScreeningImage): Promise<{ oralModel?: OralModelResult; dentalModel?: DentalModelResult; oralError?: unknown }> {
+  const [oral, dental] = await Promise.allSettled([runOralModel(image), runDentalModel(image)]);
+  return {
+    ...(oral.status === 'fulfilled' ? { oralModel: oral.value } : { oralError: oral.reason }),
+    ...(dental.status === 'fulfilled' ? { dentalModel: dental.value } : {}),
+  };
+}
+
+/**
+ * Screens one photo with both trained models and, when a cloud AI key is configured, the detailed description
+ * from Gemini, Grok or Cloudflare. They run in parallel and each result is kept separately.
+ * A referral raised by either the trained model or the cloud AI is always kept: one never cancels the other.
+ */
+export async function analyzeOralScreeningImage(input: ScreeningImage & {
   patientNote?: string;
   language?: 'en' | 'te' | 'hi' | 'ta' | 'kn' | 'ml';
 }): Promise<OralImageAnalysis> {
-  if (isGeminiConfigured()) {
+  const describePhoto = async (): Promise<OralPhotoAnalysisResult | undefined> => {
+    if (!isAnyAiProviderConfigured()) return undefined;
     try {
-      const geminiAnalysis = await analyzeOralPhotoWithGemini({
+      return await analyzeOralPhotoWithGemini({
         imageBase64: input.buffer.toString('base64'),
         mimeType: input.mimeType,
         patientNote: input.patientNote,
         language: input.language,
       });
-      if (!Number.isFinite(geminiAnalysis.confidenceScore) || geminiAnalysis.confidenceScore < 0 || geminiAnalysis.confidenceScore > 1) {
-        throw new Error('Gemini returned an invalid confidence value.');
-      }
-      return {
-        label: geminiAnalysis.riskTier,
-        confidence: geminiAnalysis.confidenceScore,
-        probabilities: {},
-        referToSpecialist: geminiAnalysis.recommendedDoctor.urgency === 'urgent',
-        modelVersion: `gemini-vision-${geminiAnalysis.analyzedByModel}`,
-        geminiAnalysis,
-      };
     } catch (error) {
-      logger.warn({ err: error instanceof Error ? error.message : 'Unknown Gemini error' }, 'Gemini image analysis failed; trying the configured local model');
+      logger.warn({ err: error instanceof Error ? error.message.slice(0, 200) : 'unknown' }, 'Cloud AI image analysis failed; using the trained models only');
+      return undefined;
     }
+  };
+
+  const [geminiAnalysis, { oralModel, dentalModel, oralError }] = await Promise.all([describePhoto(), runTrainedModels(input)]);
+  const trained = { ...(oralModel ? { oralModel } : {}), ...(dentalModel ? { dentalModel } : {}) };
+
+  if (!geminiAnalysis) {
+    if (!oralModel) throw oralError;
+    return { ...oralModel, ...trained };
   }
 
-  try {
-    const formData = new FormData();
-    formData.append('image', input.buffer, { filename: input.filename || 'screening.jpg', contentType: input.mimeType });
-    const response = await axios.post(`${AI_SERVICE_URL}/predict`, formData, {
-      headers: formData.getHeaders(),
-      timeout: 20000,
-      maxBodyLength: 8 * 1024 * 1024,
-    });
-    return validateModelResult(response.data);
-  } catch (error) {
-    if (error instanceof AiProviderUnavailableError || error instanceof InvalidScreeningImageError) throw error;
-    logger.error({ err: axios.isAxiosError(error) ? error.message : 'Invalid model response' }, 'Configured oral screening model is unavailable');
-    throw new AiProviderUnavailableError('Oral screening is temporarily unavailable. No result was saved; please try again when the screening service is online.');
-  }
+  const imageQuality = oralModel?.imageQuality
+    ?? (oralError instanceof InvalidScreeningImageError ? { ok: false, reason: oralError.message } : undefined);
+  return {
+    label: geminiAnalysis.riskTier,
+    confidence: geminiAnalysis.confidenceScore,
+    probabilities: {},
+    referToSpecialist: geminiAnalysis.recommendedDoctor.urgency === 'urgent' || Boolean(oralModel?.referToSpecialist),
+    modelVersion: cloudModelVersion(geminiAnalysis),
+    ...(imageQuality ? { imageQuality } : {}),
+    geminiAnalysis,
+    ...trained,
+  };
+}
+
+export function cloudModelVersion(analysis: OralPhotoAnalysisResult): string {
+  return `${analysis.analyzedByProvider || 'gemini'}-vision-${analysis.analyzedByModel}`;
+}
+
+/** Stored Module A / Module B sub-documents. Module A holds the trained model's own result whenever it is available. */
+export function toScreeningModules(analysis: Pick<OralImageAnalysis, keyof OralModelResult | 'oralModel' | 'dentalModel'>, imageRef?: string) {
+  const a = analysis.oralModel || analysis;
+  return {
+    moduleA: { label: a.label, confidence: a.confidence, probabilities: a.probabilities, modelVersion: a.modelVersion, source: 'server' as const, imageRef, ...(a.imageQuality ? { imageQuality: a.imageQuality } : {}) },
+    ...(analysis.dentalModel ? { moduleB: { ...analysis.dentalModel, source: 'server' as const, imageRef } } : {}),
+  };
 }
