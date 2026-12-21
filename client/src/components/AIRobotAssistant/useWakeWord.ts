@@ -14,6 +14,42 @@ export function isWakePhrase(text: string): boolean {
 
 const BCP47: Record<string, string> = { en: 'en-IN', te: 'te-IN', hi: 'hi-IN' };
 
+/** Subscribe only for the mounted, signed-in portal. Unmounting for a call releases the mic. */
+export function listenAndroidWake(lang: string, wake: () => void, unavailable: (reason: string) => void) {
+  const bridge = window.DrishtiPortal;
+  if (!bridge?.setWake) { unavailable('unsupported'); return; }
+  let active = false;
+  let timer: number | undefined;
+  let failed = false;
+  const sync = () => {
+    window.clearTimeout(timer);
+    active = !failed && document.visibilityState === 'visible';
+    bridge.setWake?.(active, lang);
+  };
+  const result = (event: Event) => {
+    if (!active || document.visibilityState !== 'visible') return;
+    active = false;
+    const reason = (event as CustomEvent<string>).detail;
+    if (reason !== 'wake') {
+      failed = true;
+      unavailable(reason);
+      return;
+    }
+    wake();
+    // Give the follow-up recorder priority. Speaking/listening tears down this subscription.
+    timer = window.setTimeout(sync, 2500);
+  };
+  window.addEventListener('drishti:wake', result);
+  document.addEventListener('visibilitychange', sync);
+  sync();
+  return () => {
+    window.clearTimeout(timer);
+    window.removeEventListener('drishti:wake', result);
+    document.removeEventListener('visibilitychange', sync);
+    bridge.setWake?.(false, lang);
+  };
+}
+
 export function useWakeWord(options: { enabled: boolean; paused: boolean; lang: LanguageCode; onWake: () => void; onUnavailable?: (reason: string) => void }) {
   const { enabled, paused, lang, onWake, onUnavailable } = options;
   const wakeRef = useRef(onWake);
@@ -24,6 +60,9 @@ export function useWakeWord(options: { enabled: boolean; paused: boolean; lang: 
   useEffect(() => {
     const Recognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!enabled || paused) return undefined;
+    if (window.DrishtiDevice) {
+      return listenAndroidWake(BCP47[lang] || 'en-IN', () => wakeRef.current(), reason => unavailableRef.current?.(reason));
+    }
     if (!Recognition) { unavailableRef.current?.('unsupported'); return undefined; }
     let stopped = false;
     let restartTimer: number | undefined;

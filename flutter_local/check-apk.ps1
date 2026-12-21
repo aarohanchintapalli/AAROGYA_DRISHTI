@@ -6,7 +6,7 @@ if($LASTEXITCODE){ throw 'Invalid signature' }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $Apk).Path)
 try {
-    foreach($name in @('assets/models/mouth-clip-v1.onnx','assets/models/oral_model.onnx','assets/models/dental_model.onnx',
+    foreach($name in @('assets/wake/vosk-model-small-en-us-0.15.zip','assets/wake/LICENSE-vosk.txt','assets/wake/wake-notice.txt','lib/arm64-v8a/libvosk.so','lib/x86_64/libvosk.so','assets/ocr/eng.traineddata.bin','assets/ocr/tesseract-core-lstm.wasm.js','assets/models/mouth-clip-v1.onnx','assets/models/oral_model.onnx','assets/models/dental_model.onnx',
         'assets/patterns.json','assets/villages.json','assets/index.html','assets/assets/nurse/aarogyalogo.png',
         'assets/flutter_assets/assets/brand.png','assets/flutter_assets/assets/villages.json',
         'lib/arm64-v8a/libapp.so','lib/arm64-v8a/libflutter.so','lib/arm64-v8a/libonnxruntime.so','lib/x86_64/libapp.so')){

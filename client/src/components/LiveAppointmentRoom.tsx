@@ -1,5 +1,6 @@
 import { PrescriptionModal } from './PrescriptionModal';
 import React, { useEffect, useRef, useState } from 'react';
+import { cameraDirection, cameraSize, switchVideo } from '../services/consultationCamera';
 import { io, Socket } from 'socket.io-client';
 import { API_BASE_URL } from '../services/apiBase';
 import { EndConsultationDialog } from '../portal/doctor/EndConsultationDialog';
@@ -73,9 +74,10 @@ export const LiveAppointmentRoom: React.FC<{ appointmentId: string; role: 'patie
     setError(''); setState('Requesting local camera and microphone access…');
     try {
       if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) throw new Error('Camera and microphone require HTTPS (or localhost) in a supported browser.');
-      const localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: { width: { ideal: 960 }, height: { ideal: 540 }, facingMode: { ideal: 'user' } } });
+      const localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: { ...cameraSize, facingMode: { ideal: 'user' } } });
       if (!mounted.current) { localStream.getTracks().forEach(t => t.stop()); return; }
       stream.current = localStream;
+      setCameraFacing(cameraDirection(localStream.getVideoTracks()[0]) ?? 'user');
       if (localVideo.current) localVideo.current.srcObject = localStream;
       const nextSocket = io(API_BASE_URL || window.location.origin, { autoConnect: false, auth: { token: accessToken() }, transports: ['websocket', 'polling'] });
       socket.current = nextSocket;
@@ -133,43 +135,31 @@ export const LiveAppointmentRoom: React.FC<{ appointmentId: string; role: 'patie
   const flipCamera = async () => {
     const activeStream = stream.current;
     const currentTrack = activeStream?.getVideoTracks()[0];
-    if (!activeStream || !currentTrack || switchingCamera) return;
+    const currentPeer = peer.current;
+    const sender = currentPeer?.getSenders().find(item => item.track === currentTrack);
+    if (!activeStream || !currentTrack || !sender || switchingCamera) return;
+    const active = () => mounted.current && stream.current === activeStream && peer.current === currentPeer;
     setSwitchingCamera(true);
     try {
-      const nextFacing = cameraFacing === 'user' ? 'environment' : 'user';
-      try {
-        await currentTrack.applyConstraints({ facingMode: { exact: nextFacing } });
-        setCameraFacing(nextFacing);
-        setError('');
+      const result = await switchVideo(currentTrack, cameraDirection(currentTrack) ?? cameraFacing, sender, active);
+      if (!active()) { result?.track.stop(); return; }
+      if (!result) {
+        setError(currentTrack.readyState === 'ended' ? 'Camera unavailable. Retry Flip camera or rejoin the call.' : 'No other camera was available. Your current camera is still active.');
         return;
-      } catch {
-        // Some mobile browsers require a replacement track to change cameras.
       }
-      const replacementStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: nextFacing } }, audio: false });
-      const replacementTrack = replacementStream.getVideoTracks()[0];
-      if (!replacementTrack) {
-        replacementStream.getTracks().forEach((track) => track.stop());
-        throw new Error('No camera was available to switch to.');
-      }
-      const sender = peer.current?.getSenders().find((item) => item.track?.kind === 'video');
-      if (sender) {
-        try { await sender.replaceTrack(replacementTrack); }
-        catch (error) { replacementStream.getTracks().forEach((track) => track.stop()); throw error; }
-      }
-      replacementTrack.enabled = cameraOn;
-      const nextStream = new MediaStream([...activeStream.getAudioTracks(), replacementTrack]);
-      stream.current = nextStream;
+      activeStream.removeTrack(currentTrack);
+      activeStream.addTrack(result.track);
+      currentTrack.stop();
+      setCameraFacing(result.facing);
       if (localVideo.current) {
-        localVideo.current.srcObject = nextStream;
+        localVideo.current.srcObject = activeStream;
         await localVideo.current.play().catch(() => undefined);
       }
-      currentTrack.stop();
-      setCameraFacing(nextFacing);
-      setError('');
-    } catch (switchError) {
-      setError(switchError instanceof Error ? switchError.message : 'Could not switch camera. Check that another camera is available.');
+      if (active()) setError(result.restored ? 'The other camera was busy. Your previous camera is back on.' : '');
+    } catch {
+      if (active()) setError('Could not switch cameras. Try again or rejoin the call.');
     } finally {
-      setSwitchingCamera(false);
+      if (mounted.current) setSwitchingCamera(false);
     }
   };
 
@@ -280,10 +270,17 @@ export const LiveAppointmentRoom: React.FC<{ appointmentId: string; role: 'patie
     <div className="live-room-layout">
       <section className="live-room-stage" aria-label="Video call">
         <div className="live-remote-video"><video ref={remoteVideo} autoPlay playsInline aria-label="Other appointment participant" />{!peerReady && <div className="live-video-waiting"><span className="live-video-avatar">{role === 'patient' ? 'DR' : 'PT'}</span><strong>{connected ? 'Connected' : 'Waiting for the other participant'}</strong><span>Keep this window open while the other participant joins.</span></div>}<span className="live-video-label">{role === 'patient' ? roomInfo?.doctorName || 'Assigned doctor' : roomInfo?.patientName || 'Patient'}</span></div>
-        <div className="live-local-video"><video ref={localVideo} autoPlay muted playsInline aria-label="Your camera preview" /><span>You</span></div>
+        <div className="live-local-video" data-facing={cameraFacing}>
+          <video ref={localVideo} autoPlay muted playsInline aria-label="Your camera preview"
+            onResize={event => {
+              const video = event.currentTarget;
+              video.parentElement?.classList.toggle('portrait', video.videoHeight > video.videoWidth);
+            }} />
+          <span>{cameraFacing === 'environment' ? 'Rear camera' : 'You'}</span>
+        </div>
       </section>
       <aside className="live-room-sidebar">
-        <section className="live-room-card live-room-call-card"><div className="live-room-card-heading"><div><span>CONSULTATION</span><h2>{role === 'doctor' ? 'Doctor controls' : 'Join your doctor'}</h2></div><span className={`live-room-badge ${joined ? 'is-live' : ''}`}>{connected ? 'Connected' : joined ? 'In room' : 'Not started'}</span></div><p>{joined ? state : role === 'doctor' ? 'Start the appointment room when you are ready.' : 'Your doctor must start the room before you can join.'}</p><div className="live-appointment-controls">{!joined && <button type="button" className="live-control-primary" onClick={() => void startRoom()}>{role === 'doctor' ? 'Start consultation' : 'Join live call'}</button>}{joined && <><button type="button" disabled={switchingCamera} onClick={() => void flipCamera()}>{switchingCamera ? tt('capture.switchingCamera') : tt('capture.flipCamera')}</button><button type="button" aria-pressed={cameraOn} onClick={toggleCamera}>{cameraOn ? 'Turn camera off' : 'Turn camera on'}</button><button type="button" className={`live-mic-control ${micOn ? '' : 'is-muted'}`} aria-label={micOn ? 'Mute microphone' : 'Unmute microphone'} title={micOn ? 'Mute microphone' : 'Unmute microphone'} aria-pressed={micOn} onClick={toggleMic}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/>{!micOn && <path d="m3 3 18 18"/>}</svg><span>{micOn ? 'Mute microphone' : 'Unmute microphone'}</span></button></>}{role === 'doctor' && joined && <button type="button" className="live-control-danger" disabled={saving} onClick={() => void finishAppointment()}>{saving ? 'Saving…' : 'End consultation'}</button>}<button type="button" className="live-control-quiet" onClick={leaveRoom}>{role === 'doctor' ? 'Leave room' : 'Leave call'}</button></div></section>
+        <section className="live-room-card live-room-call-card"><div className="live-room-card-heading"><div><span>CONSULTATION</span><h2>{role === 'doctor' ? 'Doctor controls' : 'Join your doctor'}</h2></div><span className={`live-room-badge ${joined ? 'is-live' : ''}`}>{connected ? 'Connected' : joined ? 'In room' : 'Not started'}</span></div><p>{joined ? state : role === 'doctor' ? 'Start the appointment room when you are ready.' : 'Your doctor must start the room before you can join.'}</p><div className="live-appointment-controls">{!joined && <button type="button" className="live-control-primary" onClick={() => void startRoom()}>{role === 'doctor' ? 'Start consultation' : 'Join live call'}</button>}{joined && <><button type="button" disabled={switchingCamera} onClick={() => void flipCamera()}>{switchingCamera ? tt('capture.switchingCamera') : tt('capture.flipCamera')}</button><button type="button" disabled={switchingCamera} aria-pressed={cameraOn} onClick={toggleCamera}>{cameraOn ? 'Turn camera off' : 'Turn camera on'}</button><button type="button" className={`live-mic-control ${micOn ? '' : 'is-muted'}`} aria-label={micOn ? 'Mute microphone' : 'Unmute microphone'} title={micOn ? 'Mute microphone' : 'Unmute microphone'} aria-pressed={micOn} onClick={toggleMic}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/>{!micOn && <path d="m3 3 18 18"/>}</svg><span>{micOn ? 'Mute microphone' : 'Unmute microphone'}</span></button></>}{role === 'doctor' && joined && <button type="button" className="live-control-danger" disabled={saving} onClick={() => void finishAppointment()}>{saving ? 'Saving…' : 'End consultation'}</button>}<button type="button" className="live-control-quiet" onClick={leaveRoom}>{role === 'doctor' ? 'Leave room' : 'Leave call'}</button></div></section>
         {joined && <section className="live-room-card live-room-chat"><div className="live-room-card-heading"><div><span>MESSAGES</span><h2>Consultation chat</h2></div></div><div className="live-room-chat-log" role="log" aria-live="polite">{messages.length ? messages.map(item => <p key={item.messageId}><strong>{item.role === 'patient' ? 'Patient' : 'Doctor'}</strong><span>{item.text}</span></p>) : <p className="live-room-empty">Messages shared here are visible to both participants.</p>}</div><form onSubmit={event => { event.preventDefault(); if (message.trim()) { socket.current?.emit('consultation:chat', { messageId: crypto.randomUUID(), text: message.trim() }); setMessage(''); } }}><label className="sr-only" htmlFor="live-consult-message">Message</label><input id="live-consult-message" value={message} maxLength={2000} onChange={e => setMessage(e.target.value)} placeholder="Write a message…" /><button type="submit" disabled={!message.trim()}>Send</button></form>{role === 'doctor' && roomInfo?.patientId && <button className="live-room-prescribe" onClick={() => setPrescribe(true)}>Issue prescription</button>}</section>}
         {role === 'doctor' && joined && <section className="live-room-card live-room-capture">
           <div className="live-room-card-heading"><div><span>DOCTOR ONLY</span><h2>{tt('capture.take')}</h2></div><a className="live-room-record-link" href={`#/doctor/patients?id=${encodeURIComponent(roomInfo?.patientId || '')}`} target="_blank" rel="noreferrer">{tt('records.open')}</a></div>

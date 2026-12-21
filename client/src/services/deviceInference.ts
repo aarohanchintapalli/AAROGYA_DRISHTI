@@ -1,5 +1,13 @@
 declare global {
   interface Window {
+    DrishtiPortal?: {
+      savePrescription(pdf: string): void;
+      notifyUnread(count: number): void;
+      syncAlerts?(grant: string, count: number, latest: string): void;
+      syncAppointments?(times: string): void;
+      clearAlerts?(): void;
+      setWake?(enabled: boolean, language: string): void;
+    };
     DrishtiDevice?: { predict(id: number, key: string, data: string): void };
     drishtiResult?: (id: number, result: number[] | null) => void;
   }

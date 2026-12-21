@@ -95,7 +95,7 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
     return localStorage.getItem(STORAGE_MUTE_KEY) === 'true';
   });
   const [isContinuousConversation, setIsContinuousConversation] = useState<boolean>(() => {
-    // The local Android WebView has no recording permission or speech upload service.
+    // Android wake-up gets a single follow-up question by default.
     if (androidDevice) return false;
     const saved = localStorage.getItem(STORAGE_CONTINUOUS_KEY);
     return saved !== null ? saved === 'true' : true; // Default ON
@@ -116,14 +116,42 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
   const [voiceErrorMessage, setVoiceErrorMessage] = useState<string | null>(null);
   const hasAutoSpokenRef = useRef<boolean>(false);
+  const listenAfterSpeechRef = useRef(false);
 
   // Continuous Female Voice-First Conversation States
   const [isVoiceConversationActive, setIsVoiceConversationActive] = useState<boolean>(false);
   const [showTextView, setShowTextView] = useState<boolean>(false);
   const [femaleVoiceInfo, setFemaleVoiceInfo] = useState<FemaleVoiceInfo | null>(null);
   const [screening, setScreening] = useState<{ photo?: Blob } | null>(null);
-  const [wakeEnabled, setWakeEnabled] = useState<boolean>(() => { try { return localStorage.getItem(WAKE_KEY) === 'on'; } catch { return false; } });
+  const [wakeEnabled, setWakeEnabled] = useState<boolean>(() => { if (androidDevice) return false; try { return localStorage.getItem(WAKE_KEY) === 'on'; } catch { return false; } });
   const tr = makeT(currentLang);
+  const signedIn = !!currentUser && !!authToken;
+  useEffect(() => {
+    if (!androidDevice) return;
+    if (!signedIn) setWakeEnabled(false);
+    const stopWhenHidden = () => {
+      if (document.visibilityState !== 'visible') {
+        listenAfterSpeechRef.current = false;
+        voiceEngineRef.current?.endConversation();
+      }
+    };
+    document.addEventListener('visibilitychange', stopWhenHidden);
+    return () => document.removeEventListener('visibilitychange', stopWhenHidden);
+  }, [signedIn]);
+
+  function toggleWake() {
+    if (androidDevice) {
+      if (!wakeEnabled && !window.confirm(tr('drishti.androidWakeConsent'))) return;
+      if (wakeEnabled) {
+        listenAfterSpeechRef.current = false;
+        voiceEngineRef.current?.endConversation();
+      }
+      setVoiceErrorMessage(null);
+    } else {
+      try { localStorage.setItem(WAKE_KEY, wakeEnabled ? 'off' : 'on'); } catch { /* optional */ }
+    }
+    setWakeEnabled(!wakeEnabled);
+  }
 
   // Initialize Welcome Message in the active language
   const [messages, setMessages] = useState<ChatMessage[]>(() => [
@@ -333,8 +361,6 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
   const isMutedRef = useRef(isMuted);
   isMutedRef.current = isMuted;
   const isContinuousConversationRef = useRef(isContinuousConversation);
-  // Set by the wake word: listen once right after Drishti finishes the spoken greeting.
-  const listenAfterSpeechRef = useRef(false);
   isContinuousConversationRef.current = isContinuousConversation;
 
   // Keep the recognizer alive across renders so incoming messages do not reset the mic.
@@ -385,7 +411,7 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
       onContinuousCycleReady: (lang) => {
         if (isContinuousConversationRef.current || listenAfterSpeechRef.current) {
           listenAfterSpeechRef.current = false;
-          voiceEngineRef.current?.startListening(lang);
+          if (!androidDevice || document.visibilityState === 'visible') voiceEngineRef.current?.startListening(lang);
         }
       },
       onError: (errMsg) => {
@@ -498,6 +524,7 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
 
   // Handle Speech STT Toggle (Microphone click in text view) with Barge-in
   const handleToggleVoice = useCallback(() => {
+    if (androidDevice && wakeEnabled) window.DrishtiPortal?.setWake?.(false, '');
     // 1. Barge-in: If speaking, stop immediately and listen
     if (isSpeaking) {
       voiceEngineRef.current?.interrupt();
@@ -511,7 +538,7 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
       // The recognizer uses this language; auto mode detects the final transcript script.
       voiceEngineRef.current?.startListening(currentLang);
     }
-  }, [isSpeaking, isListening, currentLang]);
+  }, [isSpeaking, isListening, currentLang, wakeEnabled]);
 
   // Continuous Female Voice-First Conversation Controls
   const handleStartVoiceConversation = useCallback(() => {
@@ -524,22 +551,32 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
 
   // "Hey Drishti" / "Hello Drishti": open the assistant, greet in the user's language and listen for the request.
   useWakeWord({
-    enabled: !androidDevice && wakeEnabled,
-    paused: isListening || isSpeaking || isThinking || isTranscribing || Boolean(screening),
+    enabled: wakeEnabled && (!androidDevice || signedIn),
+    paused: isListening || isSpeaking || isThinking || isTranscribing || Boolean(screening) || (androidDevice && listenAfterSpeechRef.current),
     lang: currentLang,
     onWake: () => {
       if (!isOpen) onClose(); // the parent's onClose toggles the panel open
       setIsMinimized(false);
+      hasAutoSpokenRef.current = true;
       const greeting = makeT(currentLangRef.current)('drishti.wakeGreeting');
       setMessages((prev) => [...prev, { id: `asst-wake-${Date.now()}`, sender: 'assistant', text: greeting, timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), language: currentLangRef.current }]);
-      if (isMuted) { voiceEngineRef.current?.startListening(currentLangRef.current); return; }
+      if (androidDevice && !voiceEngineRef.current?.isSpeechRecognitionSupported()) {
+        setVoiceErrorMessage(tr('drishti.androidWakeType'));
+        if (!isMuted && voiceEngineRef.current?.isSpeechSynthesisSupported()) voiceEngineRef.current.speakFemale(greeting, currentLangRef.current);
+        return;
+      }
+      if (isMuted || (androidDevice && !voiceEngineRef.current?.isSpeechSynthesisSupported())) {
+        voiceEngineRef.current?.startListening(currentLangRef.current);
+        return;
+      }
       listenAfterSpeechRef.current = true;
       voiceEngineRef.current?.enableContinuousConversation(true);
       voiceEngineRef.current?.speakFemale(greeting, currentLangRef.current);
     },
     onUnavailable: (reason) => {
       setWakeEnabled(false);
-      setVoiceErrorMessage(tr(reason === 'permission' ? 'drishti.micPermission' : 'drishti.voiceUnsupported'));
+      setVoiceErrorMessage(tr(reason === 'permission' ? 'drishti.micPermission'
+        : androidDevice ? 'drishti.androidWakeUnavailable' : 'drishti.voiceUnsupported'));
     },
   });
 
@@ -712,7 +749,7 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
             ? { ...m, text: SUPPORTED_LANGUAGES[currentLang]?.sampleGreeting || m.text, language: currentLang, suggestedActions: SUPPORTED_LANGUAGES[currentLang]?.suggestedQuestions || m.suggestedActions }
             : m)}
           wakeEnabled={wakeEnabled}
-          onToggleWake={androidDevice ? undefined : () => setWakeEnabled((value) => { try { localStorage.setItem(WAKE_KEY, value ? 'off' : 'on'); } catch { /* ignore */ } return !value; })}
+          onToggleWake={(androidDevice ? signedIn : isVoiceSupported) ? toggleWake : undefined}
           onOpenScreening={() => setScreening({})}
           robotState={effectiveRobotState}
           currentLang={currentLang}

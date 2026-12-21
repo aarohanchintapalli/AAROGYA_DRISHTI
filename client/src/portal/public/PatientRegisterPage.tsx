@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { LanguageCode } from '../../i18n';
-import { extractIdentityFromImages, prepareIdentityOcr } from '../../services/localIdentityOcr';
+import { extractIdentityFromImages, forgetCardQr, prepareIdentityOcr } from '../../services/localIdentityOcr';
 import { CardCamera } from '../CardCamera';
 import { matchPlace } from '../../services/placeMatch';
 import { isValidAadhaarNumber } from '../../services/aadhaarQr';
@@ -62,6 +62,8 @@ export const PatientRegisterPage: React.FC<{ lang: LanguageCode; onChangeLang: (
   const [step, setStep] = useState<Step>('method');
   const [front, setFront] = useState('');
   const [back, setBack] = useState('');
+  const [readDone, setReadDone] = useState(false);
+  const scanAction = useRef<HTMLButtonElement>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [aadhaar, setAadhaar] = useState('');
   const [abha, setAbha] = useState('');
@@ -75,7 +77,7 @@ export const PatientRegisterPage: React.FC<{ lang: LanguageCode; onChangeLang: (
 
   useEffect(() => { publicApi<{ mandals: Mandal[] }>('/api/v1/patient/easy/places').then((d) => setPlaces(d.mandals)).catch(() => undefined); }, []);
   // Invariant 5: card images and Aadhaar digits live only in memory and are cleared on exit.
-  useEffect(() => () => { setFront(''); setBack(''); setAadhaar(''); }, []);
+  useEffect(() => () => { forgetCardQr(); setFront(''); setBack(''); setAadhaar(''); }, []);
   useEffect(() => { if (step === 'card') prepareIdentityOcr(); }, [step]);
 
   const aadhaarDigits = aadhaar.replace(/\D/g, '');
@@ -86,8 +88,23 @@ export const PatientRegisterPage: React.FC<{ lang: LanguageCode; onChangeLang: (
 
   const choose = (next: Method) => { setMethod(next); setError(''); setStep(next === 'aadhaar' ? 'card' : next === 'abha' ? 'abha' : 'mobile'); };
 
+  const setPhoto = (side: 'front' | 'back', image: string) => {
+    setError(''); setReadDone(false);
+    if (!image) {
+      forgetCardQr();
+      if (side === 'front') {
+        setAadhaar('');
+        setForm(prev => ({ ...prev, fullName: '', yearOfBirth: '', gender: '' }));
+      } else {
+        setForm(prev => ({ ...prev, address: '', pincode: '', mandalId: '', village: '', otherVillage: false }));
+      }
+    }
+    (side === 'front' ? setFront : setBack)(image);
+    if (image && (side === 'back' ? front : back)) requestAnimationFrame(() => scanAction.current?.scrollIntoView({ block: 'center' }));
+  };
+
   const readCard = async () => {
-    setError(''); setProgress(0);
+    setReadDone(false); setError(''); setProgress(0);
     try {
       const fields = await extractIdentityFromImages([front, back].filter(Boolean), 'aadhaar', (p) => setProgress(p));
       setForm((prev) => ({
@@ -102,8 +119,12 @@ export const PatientRegisterPage: React.FC<{ lang: LanguageCode; onChangeLang: (
       const place = matchPlace(places, { pincode: fields.pincode, village: fields.village || fields.locality, mandal: fields.mandal });
       if (place.mandalId) setForm((prev) => ({ ...prev, mandalId: place.mandalId!, village: place.village || '', otherVillage: false }));
       if (fields.aadhaarNumber) setAadhaar(fields.aadhaarNumber.replace(/\D/g, '').replace(/(\d{4})(?=\d)/g, '$1 '));
-    } catch (e: any) { setError(e?.message || t('common.error')); }
-    finally { setProgress(null); }
+      setReadDone(true);
+    } catch { setError(t('public.reg.cardRetry')); }
+    finally {
+      setProgress(null);
+      requestAnimationFrame(() => scanAction.current?.scrollIntoView({ block: 'center' }));
+    }
   };
 
   const submit = async (event: React.FormEvent) => {
@@ -126,7 +147,7 @@ export const PatientRegisterPage: React.FC<{ lang: LanguageCode; onChangeLang: (
         clientMutationId: mutationId.current,
       });
       // Clear card images and Aadhaar digits from memory immediately after registration.
-      setFront(''); setBack(''); setAadhaar('');
+      forgetCardQr(); setFront(''); setBack(''); setAadhaar('');
       setResult({ patientId: data.patientId, auth: { user: data.user, tokens: { accessToken: data.accessToken, refreshToken: data.refreshToken, deviceSessionId: data.deviceSessionId } } });
       setStep('done');
     } catch (e: any) { setError(e.message); }
@@ -161,21 +182,22 @@ export const PatientRegisterPage: React.FC<{ lang: LanguageCode; onChangeLang: (
         )}
 
         {step === 'card' && (
-          <div className="adp-auth-form">
+          <div className="adp-auth-form adp-card-registration">
             <p className="adp-notice adp-notice-info"><Icon.shield size={18} /> {t('public.reg.privacy')}</p>
             <div className="adp-card-pair">
-              <CardCamera t={t} label={t('public.reg.front')} image={front} onImage={setFront} />
-              <CardCamera t={t} label={t('public.reg.backSide')} image={back} onImage={setBack} />
+              <CardCamera t={t} label={t('public.reg.front')} image={front} disabled={progress !== null} onImage={data => setPhoto('front', data)} />
+              <CardCamera t={t} label={t('public.reg.backSide')} image={back} disabled={progress !== null} onImage={data => setPhoto('back', data)} />
             </div>
-            <button type="button" className="adp-btn adp-btn-outline adp-btn-xl" disabled={!front || progress !== null} onClick={() => void readCard()}>
+            <button type="button" className="adp-btn adp-btn-outline adp-btn-xl" ref={scanAction} disabled={!front || progress !== null} onClick={() => void readCard()}>
               <Icon.scan size={20} />{progress !== null ? t('public.reg.reading', { p: progress }) : t('public.reg.readCard')}
             </button>
+            {readDone && <p role="status" className="adp-notice adp-notice-info">{t(back ? 'public.reg.cardReview' : 'public.reg.backRequired')}</p>}
             <label className="adp-field adp-field-xl">{t('public.reg.aadhaarNumber')}
               <input inputMode="numeric" autoComplete="off" placeholder="XXXX XXXX XXXX" value={aadhaar} onChange={(e) => setAadhaar(digitsOnly(e.target.value, 12).replace(/(\d{4})(?=\d)/g, '$1 '))} />
             </label>
             {aadhaarDigits.length === 12 && <p className={`adp-notice ${aadhaarOk ? 'adp-notice-success' : 'adp-notice-error'}`}>{aadhaarOk ? t('public.reg.aadhaarValid') : t('public.reg.aadhaarInvalid')}</p>}
             {error && <p className="adp-notice adp-notice-error" role="alert">{error}</p>}
-            <button type="button" className="adp-btn adp-btn-primary adp-btn-xl" disabled={!front || !back || !aadhaarOk} onClick={() => setStep('details')}>{t('public.next')}<Icon.arrow size={20} /></button>
+            <button type="button" className="adp-btn adp-btn-primary adp-btn-xl" disabled={!front || !back || !aadhaarOk || progress !== null} onClick={() => setStep('details')}>{t('public.next')}<Icon.arrow size={20} /></button>
           </div>
         )}
 

@@ -711,3 +711,7 @@ The ASHA/ANM register form (`#/field/register`) has a **MOCK** Aadhaar scan. It 
 ## Local research model
 
 Loopback only on port 8001. POST /patterns accepts the same image multipart field as /predict, checks quality and mouth content, and returns version, simulation, mouth_verified and patterns. Each enabled pattern includes key, score, cutoff and flagged. Invalid files and non-mouth photos return an error without scores. GET /metrics reads the locally recorded evaluation. The service receives no authentication tokens or patient identifiers and does not access patient records. See [training notes](LOCAL_PHOTO_REPORT.md).
+
+### Android portal alerts
+
+See [Android alerts](ANDROID_ALERTS.md) for the optional `androidAlerts=1` query on `GET /api/v1/notifications` and the scoped `GET /api/v1/notifications/android-count` response, authorization and expiration.

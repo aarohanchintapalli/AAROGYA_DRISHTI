@@ -1,5 +1,5 @@
 plugins { id 'com.android.application' version '8.10.1' }
-layout.buildDirectory.set(layout.projectDirectory.dir("build/render132"))
+layout.buildDirectory.set(layout.projectDirectory.dir("build/render133"))
 android {
     namespace 'org.itda.drishtilocal'
     compileSdk 35
@@ -7,8 +7,8 @@ android {
         applicationId "org.itda.drishtilocal"
         minSdk 28
         targetSdk 35
-        versionCode 7
-        versionName '1.3.2'
+        versionCode 9
+        versionName '1.3.4'
         ndk { abiFilters 'arm64-v8a','x86_64','armeabi-v7a' }
     }
     androidResources { noCompress += ['onnx','wasm'] }
@@ -17,6 +17,8 @@ android {
 }
 dependencies {
     implementation 'androidx.core:core:1.15.0'
+    implementation('com.alphacephei:vosk-android:0.3.75') { transitive = false }
+    implementation 'net.java.dev.jna:jna:5.18.1@aar'
     implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.22.0'
 }
 tasks.register('packOffline', Sync) {
@@ -28,11 +30,16 @@ tasks.register('packOffline', Sync) {
     from('../../client/local-model') { include 'example*.jpg' }
     from('../../ai_service/config') { include 'dental_thresholds.json' }
     from('../../client/src/services') { include 'scoreReference.json' }
+    // Ship the English LSTM language data and a portable, self-contained WebAssembly build.
+    from('../ocr/node_modules/tesseract.js-core') { include 'tesseract-core-lstm.wasm.js','LICENSE'; into 'ocr' }
+    from('../ocr/node_modules/@tesseract.js-data/eng/4.0.0_best_int') { include 'eng.traineddata.gz'; into 'ocr'; rename { 'eng.traineddata.bin' } }
+    from('local-data') { include 'vosk-model-small-en-us-0.15.zip','LICENSE-vosk.txt'; into 'wake' }
+    from('../wake-notice.txt') { into 'wake' }
     from('local-data') { include 'patterns.json','villages.json' }
     doLast {
         def index = new File(destinationDir, 'index.html')
         index.text = index.getText('UTF-8').replaceAll(/(?s)<link[^>]*https:\/\/fonts[^>]*>/, '')
-        for (def name : ['index.html','example.jpg','example-b.jpg','example-c.jpg','villages.json','patterns.json','models/mouth-clip-v1.onnx','models/dental_model.onnx','models/oral_model.onnx']) {
+        for (def name : ['index.html','wake/vosk-model-small-en-us-0.15.zip','wake/LICENSE-vosk.txt','wake/wake-notice.txt','ocr/eng.traineddata.bin','ocr/tesseract-core-lstm.wasm.js','example.jpg','example-b.jpg','example-c.jpg','villages.json','patterns.json','models/mouth-clip-v1.onnx','models/dental_model.onnx','models/oral_model.onnx']) {
             if (!new File(destinationDir,name).exists()) throw new GradleException("Missing local asset " + name)
         }
     }

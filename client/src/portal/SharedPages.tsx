@@ -75,7 +75,7 @@ export const PrescriptionsPage: React.FC<{ t: Translate; lang: LanguageCode; pat
       {loading ? <Skeleton rows={3} label={t('common.loading')} /> : error ? <Notice tone="error">{error}</Notice> : !items.length ? <Card><Empty icon="pill">{t('common.noPrescriptions')}</Empty></Card> : (
         <div className="adp-list">
           {items.map((item) => (
-            <Card key={item.prescriptionId} title={item.doctorName} icon="pill" action={<div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><StatusPill tone={item.status === 'active' ? 'green' : 'gray'}>{item.status}</StatusPill><button type="button" className="adp-btn adp-btn-outline adp-btn-sm" onClick={() => downloadPrescriptionPdf(item, patientName || '')}><Icon.file size={16} />{t('rx.download')}</button></div>}>
+            <Card className="adp-rx-card" key={item.prescriptionId} title={item.doctorName} icon="pill" action={<div className="adp-rx-actions"><StatusPill tone={item.status === 'active' ? 'green' : 'gray'}>{item.status}</StatusPill><button type="button" className="adp-btn adp-btn-outline adp-btn-sm" onClick={() => downloadPrescriptionPdf(item, patientName || '')}><Icon.file size={16} />{t('rx.download')}</button></div>}>
               <p style={{ color: 'var(--adp-text-3)', fontSize: '.85rem', marginBottom: 12 }}>{[item.doctorSpecialty, item.hospitalName, fmtDate(item.createdAt, lang)].filter(Boolean).join(' · ')}</p>
               <div className="adp-table-wrap">
                 <table className="adp-table" style={{ minWidth: 520 }}>

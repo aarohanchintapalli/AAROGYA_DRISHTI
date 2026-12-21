@@ -28,15 +28,19 @@ android {
     sourceSets.main {
         java.srcDir new File(local,'src/main/java')
         res.srcDir new File(local,'src/main/res')
-        assets.srcDir new File(local,'build/render132/offlineAssets')
+        assets.srcDir new File(local,'build/render133/offlineAssets')
     }
 }
 preBuild.doFirst {
-    if (!new File(local,'build/render132/offlineAssets/villages.json').exists())
+    if (!new File(local,'build/render133/offlineAssets/villages.json').exists())
         throw new GradleException('Run android-local/build-local.ps1 first.')
+    if (!new File(local,'build/render133/offlineAssets/wake/vosk-model-small-en-us-0.15.zip').exists())
+        throw new GradleException('Rebuild the Android offline wake assets first.')
 }
 dependencies {
     implementation 'androidx.core:core:1.15.0'
+    implementation('com.alphacephei:vosk-android:0.3.75') { transitive = false }
+    implementation 'net.java.dev.jna:jna:5.18.1@aar'
     implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.22.0'
 }
 flutter { source '../..' }

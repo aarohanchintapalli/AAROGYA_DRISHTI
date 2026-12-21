@@ -70,37 +70,96 @@ export const CardCamera: React.FC<{ t: Translate; label: string; image: string; 
   const [qrSeen, setQrSeen] = useState(false);
   const [error, setError] = useState('');
 
-  const stop = () => { stream.current?.getTracks().forEach((track) => track.stop()); stream.current = null; setOpen(false); setQrSeen(false); };
-  useEffect(() => () => stop(), []);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const attempt = useRef(0);
+  const [ready, setReady] = useState(false);
+  const stop = () => {
+    attempt.current++;
+    stream.current?.getTracks().forEach(track => track.stop());
+    stream.current = null;
+    if (video.current) video.current.srcObject = null;
+    dialog.current?.close();
+    setOpen(false); setReady(false); setQrSeen(false);
+  };
   useEffect(() => {
     const onStop = () => stop();
     window.addEventListener('aarogya:stop-camera', onStop);
-    return () => window.removeEventListener('aarogya:stop-camera', onStop);
+    window.addEventListener('pagehide', onStop);
+    return () => {
+      window.removeEventListener('aarogya:stop-camera', onStop);
+      window.removeEventListener('pagehide', onStop);
+      stop();
+    };
   }, []);
+
+  // Attach the stream only after React has mounted the preview. One animation
+  // frame is not a guarantee that the video element exists on a busy phone.
+  useEffect(() => {
+    if (!open || !video.current || !stream.current) return;
+    const el = video.current;
+    const media = stream.current;
+    dialog.current?.showModal();
+    let active = true;
+    const failed = () => {
+      if (active && stream.current === media) { stop(); setError(t('public.reg.cameraError')); }
+    };
+    const timer = window.setTimeout(failed, 12000);
+    const playing = () => {
+      if (!active || !el.videoWidth || !el.videoHeight) return;
+      window.clearTimeout(timer);
+      setReady(true);
+    };
+    const hidden = () => { if (document.hidden) stop(); };
+    el.addEventListener('playing', playing);
+    media.getVideoTracks()[0]?.addEventListener('ended', failed);
+    document.addEventListener('visibilitychange', hidden);
+    el.srcObject = media;
+    void el.play().catch(failed);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      el.removeEventListener('playing', playing);
+      media.getVideoTracks()[0]?.removeEventListener('ended', failed);
+      document.removeEventListener('visibilitychange', hidden);
+    };
+  }, [open]);
 
   const start = async () => {
     setError('');
-    window.dispatchEvent(new Event('aarogya:stop-camera')); // only one camera open at a time
+    window.dispatchEvent(new Event('aarogya:stop-camera'));
+    const request = ++attempt.current;
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('no camera');
-      const media = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+      const acquire = (video: MediaTrackConstraints) => navigator.mediaDevices.getUserMedia({ video, audio: false });
+      let media: MediaStream;
+      try {
+        media = await acquire({ facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } });
+      } catch (e) {
+        if (request !== attempt.current || !(e instanceof DOMException) || !['OverconstrainedError','NotReadableError'].includes(e.name)) throw e;
+        media = await acquire({ facingMode: { ideal: 'environment' } });
+      }
+      if (request !== attempt.current) { media.getTracks().forEach(track => track.stop()); return; }
+      stream.current = media;
       const track = media.getVideoTracks()[0];
-      void track?.applyConstraints({ advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet] }).catch(() => undefined);
-      stream.current = media; setOpen(true);
-      requestAnimationFrame(() => { if (video.current) { video.current.srcObject = media; void video.current.play(); } });
-    } catch { setError(t('public.reg.cameraError')); stop(); }
+      void track?.applyConstraints?.({ advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet] }).catch(() => undefined);
+      setOpen(true);
+    } catch (e) {
+      if (request !== attempt.current) return;
+      stop();
+      setError(t(e instanceof DOMException && e.name === 'NotAllowedError' ? 'public.reg.cameraDenied' : 'public.reg.cameraError'));
+    }
   };
 
   const capture = () => {
     const el = video.current;
-    if (!el || !el.videoWidth || !frame.current) return;
+    if (!ready || !el || el.readyState < 2 || !el.videoWidth || !frame.current) return;
     onImage(drawCrop(el, frame.current, MAX_OUTPUT).toDataURL('image/jpeg', 0.92));
     stop();
   };
 
   // Live QR check while the camera is open: take the photo as soon as the Aadhaar QR reads.
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open || !ready) return undefined;
     let cancelled = false;
     let busy = false;
     const timer = setInterval(async () => {
@@ -109,7 +168,7 @@ export const CardCamera: React.FC<{ t: Translate; label: string; image: string; 
       busy = true;
       try {
         const fields = await scanCardQrFrame(drawCrop(el, frame.current, LIVE_SCAN_WIDTH));
-        if (fields && !cancelled) {
+        if (fields && !cancelled && stream.current && el.srcObject === stream.current && frame.current) {
           setQrSeen(true);
           const photo = drawCrop(el, frame.current, MAX_OUTPUT).toDataURL('image/jpeg', 0.92);
           rememberCardQr(photo, fields);
@@ -119,10 +178,11 @@ export const CardCamera: React.FC<{ t: Translate; label: string; image: string; 
       } catch { /* keep trying */ } finally { busy = false; }
     }, LIVE_SCAN_EVERY);
     return () => { cancelled = true; clearInterval(timer); };
-  }, [open]);
+  }, [open, ready]);
 
   const fromFile = async (file?: File) => {
     if (!file || !file.type.startsWith('image/')) return;
+    setError('');
     try { onImage(await shrinkFile(file)); } catch { setError(t('public.reg.cameraError')); }
   };
 
@@ -130,20 +190,23 @@ export const CardCamera: React.FC<{ t: Translate; label: string; image: string; 
     <div className="adp-card-slot">
       <h3>{label}</h3>
       {open ? (
-        <div className="adp-camera">
+        <dialog ref={dialog} className="adp-card-dialog" aria-label={label} onCancel={(e) => { e.preventDefault(); stop(); }}>
+          <div className="adp-camera">
+          <h3>{label}</h3>
           <div className="adp-camera-view">
-            <video ref={video} playsInline muted />
+            <video ref={video} playsInline autoPlay muted />
             <div ref={frame} className="adp-camera-frame" style={{ aspectRatio: String(CARD_RATIO) }} aria-hidden="true">
               <span /><span /><span /><span />
             </div>
             <div className={`adp-camera-hint${qrSeen ? ' ok' : ''}`}>{qrSeen ? t('public.reg.qrFound') : t('public.reg.fitCard')}</div>
           </div>
-          <p>{t('public.reg.cameraHelp')}</p>
           <div className="adp-camera-actions">
             <button type="button" className="adp-btn adp-btn-ghost" onClick={stop}>{t('common.cancel')}</button>
-            <button type="button" className="adp-btn adp-btn-primary adp-btn-xl adp-shutter" onClick={capture}><Icon.camera size={24} />{t('public.reg.capture')}</button>
+            <button type="button" className="adp-btn adp-btn-primary adp-btn-xl adp-shutter" disabled={!ready} onClick={capture}><Icon.camera size={24} />{t('public.reg.capture')}</button>
           </div>
-        </div>
+          <p>{t('public.reg.cameraHelp')}</p>
+          </div>
+        </dialog>
       ) : image ? (
         <div className="adp-card-preview">
           <img src={image} alt={label} />

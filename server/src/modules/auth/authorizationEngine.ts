@@ -541,6 +541,7 @@ export const ENDPOINT_CAPABILITY_TABLE: EndpointRouteConfig[] = [
 
   // Phase 5: Notification Core
   { method: 'GET', path: '/api/v1/notifications', requiredCapability: 'notification:read_own', description: 'List in-app notifications for authenticated user' },
+  { method: 'GET', path: '/api/v1/notifications/android-count', requiredCapability: 'notification:read_own', description: 'Android alert token only, scoped to own unread count and newest unread ID' },
   { method: 'POST', path: '/api/v1/notifications', requiredCapability: 'notification:send', description: 'Enqueue and dispatch notification across configured channels' },
   { method: 'PATCH', path: '/api/v1/notifications/read-all', requiredCapability: 'notification:manage_own', description: 'Mark all in-app notifications as read' },
   { method: 'PATCH', path: '/api/v1/notifications/:id/read', requiredCapability: 'notification:manage_own', description: 'Mark specific in-app notification as read' },

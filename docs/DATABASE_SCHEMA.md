@@ -570,3 +570,7 @@ No persisted schema change. Exact-ID record reads by verified doctors may span f
 ## Local research model
 
 There is no new patient storage. Additional scores are transient. Research features, training splits, evaluation and parameters are local files outside the working tree. Patient uploads are excluded from training.
+
+### Android portal alerts
+
+Android unread checks reuse the notification, device session and user collections. No new collection or migration is required. The device stores an encrypted, limited grant and confirmed appointment times as described in [Android alerts](ANDROID_ALERTS.md).

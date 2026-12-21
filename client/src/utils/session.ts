@@ -42,12 +42,14 @@ export function readStoredAuth(): { user: StoredAuthUser | null; tokens: StoredA
 }
 
 export function storeAuth(user: StoredAuthUser, tokens: StoredAuthTokens): void {
+  if (typeof window !== 'undefined' && readStoredAuth().user?.userId !== user.userId) window.DrishtiPortal?.clearAlerts?.();
   localStorage.setItem(USER_KEY, JSON.stringify(user));
   localStorage.setItem(TOKENS_KEY, JSON.stringify(tokens));
   localStorage.setItem(LEGACY_TOKEN_KEY, tokens.accessToken);
 }
 
 export function clearStoredAuth(): void {
+  if (typeof window !== 'undefined') window.DrishtiPortal?.clearAlerts?.();
   const keys = [
     USER_KEY,
     TOKENS_KEY,

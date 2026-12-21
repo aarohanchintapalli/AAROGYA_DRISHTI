@@ -69,7 +69,7 @@ export const AssistantChatPanel: React.FC<Props> = ({ messages, robotState, curr
 
       <div className="dd-toolbar">
         <LanguageSelector currentLang={currentLang} mode={langMode} onSelectLang={onSelectLang} onSetAutoMode={onSetAutoMode || (() => {})} />
-        {isVoiceSupported && onToggleWake && (
+        {onToggleWake && (
           <button
             type="button"
             role="switch"

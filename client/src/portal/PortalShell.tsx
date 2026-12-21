@@ -54,6 +54,27 @@ export const PortalShell: React.FC<PortalShellProps> = ({ t, lang, onChangeLang,
 
   useEffect(() => { setDrawerOpen(false); }, [active]);
   useEffect(() => {
+    if (Number.isSafeInteger(notificationCount)) window.DrishtiPortal?.notifyUnread(notificationCount);
+  }, [notificationCount]);
+  useEffect(() => {
+    if (!window.DrishtiPortal || !onOpenNotifications) return;
+    const show = () => onOpenNotifications();
+    const appointments = () => onNavigate('appointments');
+    const url = new URL(location.href);
+    if (url.searchParams.has('alerts')) {
+      const target = url.searchParams.get('alerts');
+      url.searchParams.delete('alerts');
+      history.replaceState(history.state, '', url);
+      if (target === 'appointments') appointments(); else show();
+    }
+    window.addEventListener('drishti:appointments', appointments);
+    window.addEventListener('drishti:notifications', show);
+    return () => {
+      window.removeEventListener('drishti:notifications', show);
+      window.removeEventListener('drishti:appointments', appointments);
+    };
+  }, [onOpenNotifications, onNavigate]);
+  useEffect(() => {
     if (!drawerOpen) return;
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setDrawerOpen(false); };
     window.addEventListener('keydown', onKey);
@@ -74,7 +95,7 @@ export const PortalShell: React.FC<PortalShellProps> = ({ t, lang, onChangeLang,
           </button>
         );
       })}
-      <button type="button" className="adp-nav-item" onClick={onLogout}>
+      <button type="button" className="adp-nav-item" onClick={() => { window.DrishtiPortal?.notifyUnread(0); onLogout(); }}>
         <Icon.logout size={20} />
         <span>{t('nav.logout')}</span>
       </button>

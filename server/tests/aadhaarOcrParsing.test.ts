@@ -7,6 +7,13 @@ const validSyntheticAadhaar = Array.from({ length: 10 }, (_, digit) => `23456789
   .find(isValidAadhaarNumber)!;
 
 describe('On-device Aadhaar OCR parsing', () => {
+  it('keeps standalone number and PIN lines without copying them into the address', () => {
+    const lines = ['Rani Sample', 'DOB 15/08/1990', 'Female', validSyntheticAadhaar.match(/.{4}/g)!.join('  '), 'Address: Vankachinta, Paderu Mandal', '531024'];
+    const fields = parseIdentityOcrText(lines.join('\n'), 'aadhaar');
+    expect(fields).toMatchObject({ fullName: 'Rani Sample', gender: 'female', yearOfBirth: 1990, aadhaarValid: true, pincode: '531024' });
+    expect(fields.aadhaarNumber).toBe(validSyntheticAadhaar);
+    expect(fields.address).not.toMatch(/\d{4}/);
+  });
   it('parses legacy XML QR attributes into patient fields', () => {
     const qr = `<PrintLetterBarcodeData uid="${validSyntheticAadhaar}" name="Rani Sample" gender="F" yob="1990" co="C/O Sample" house="1-2" street="Main Road" loc="Vankachinta" vtc="Vankachinta" subdist="Paderu" dist="ASR" state="AP" pc="531024" lm="Near School"/>`;
     const fields = parseAadhaarQrPayload(qr);

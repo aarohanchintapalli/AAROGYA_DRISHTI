@@ -1,0 +1,13 @@
+Vosk Android 0.3.75
+https://github.com/alphacep/vosk-api
+
+Vosk US English mobile speech model vosk-model-small-en-us-0.15
+Copyright 2020 Alpha Cephei Inc
+https://alphacephei.com/vosk/models
+
+Both distributed under Apache License 2.0. See LICENSE-vosk.txt.
+The original model is bundled unmodified. The app supplies a small recognition grammar separately.
+
+Java Native Access (JNA) 5.18.1
+https://github.com/java-native-access/jna
+Distributed under the Apache License 2.0 option. See LICENSE-vosk.txt.

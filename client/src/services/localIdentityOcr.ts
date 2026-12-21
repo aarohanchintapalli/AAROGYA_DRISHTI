@@ -43,9 +43,14 @@ function renderImage(image: HTMLImageElement, scale: number, enhance: boolean): 
   return imageData;
 }
 
-/** The browser's built-in QR reader (Chrome / Android). It runs on the device and is much faster than jsQR. */
+// Android WebView can expose BarcodeDetector but crash the whole process when
+// binding its Play Services provider. Use the bundled jsQR for both APK paths.
+function browserQrDetector() {
+  if (globalThis.location?.origin === 'https://appassets.androidplatform.net') return undefined;
+  return (globalThis as any).BarcodeDetector;
+}
 async function scanQrNative(image: HTMLImageElement | HTMLCanvasElement): Promise<ExtractedIdentityFields | undefined> {
-  const Detector = (globalThis as any).BarcodeDetector;
+  const Detector = browserQrDetector();
   if (!Detector) return undefined;
   try {
     const formats: string[] | undefined = await Detector.getSupportedFormats?.();
@@ -88,7 +93,7 @@ const liveQrResults = new Map<string, ExtractedIdentityFields>();
 
 export async function scanCardQrFrame(canvas: HTMLCanvasElement): Promise<ExtractedIdentityFields | undefined> {
   const native = await scanQrNative(canvas);
-  if (native || (globalThis as any).BarcodeDetector) return native;
+  if (native || browserQrDetector()) return native;
   const context = canvas.getContext('2d', { willReadFrequently: true });
   if (!context) return undefined;
   const data = context.getImageData(0, 0, canvas.width, canvas.height);
@@ -248,15 +253,66 @@ let workerPromise: Promise<OcrWorker> | null = null;
 let progressHandler: ((percent: number) => void) | undefined;
 let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
-function getOcrWorker(): Promise<OcrWorker> {
-  if (!workerPromise) {
-    workerPromise = createWorker('eng', 1, {
-      workerPath: workerUrl,
+async function withDeadline<T>(task: Promise<T>, ms: number): Promise<T> {
+  let id: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([task, new Promise<never>((_, reject) => {
+      id = setTimeout(() => reject(new Error('Card reader timed out. Please try again.')), ms);
+    })]);
+  } finally { clearTimeout(id); }
+}
+
+async function startReader(): Promise<OcrWorker> {
+  // Android WebView intercepts page requests to appassets, but importScripts from
+  // a blob worker can bypass that handler. Load only our packaged files here.
+  const inApk = location.origin === 'https://appassets.androidplatform.net';
+  let workerPath = workerUrl;
+  let languageUrl = '';
+  if (inApk) {
+    const asset = async (path: string) => {
+      const response = await fetch(path, { cache: 'no-store' });
+      if (!response.ok) throw new Error('Card reader asset missing');
+      return response.arrayBuffer();
+    };
+    const [core, script, english] = await withDeadline(Promise.all([
+      asset('/ocr/tesseract-core-lstm.wasm.js'), asset(workerUrl), asset('/ocr/eng.traineddata.bin'),
+    ]), 15000);
+    // Android strips the .gz suffix at packaging time. The .bin file keeps
+    // gzip bytes intact. Only this isolated worker resolves the English asset.
+    languageUrl = URL.createObjectURL(new Blob([english]));
+    const englishPath = new URL('/ocr/eng.traineddata.gz', location.origin).href;
+    const localLoader = `
+      const loadAsset = self.fetch.bind(self);
+      self.fetch = (input, init) => {
+        if (input === ${JSON.stringify(englishPath)}) return loadAsset(${JSON.stringify(languageUrl)});
+        return Promise.reject(new Error("Unexpected OCR asset"));
+      };
+    `;
+    workerPath = URL.createObjectURL(new Blob([localLoader, core, '\n;\n', script], { type: 'application/javascript' }));
+  }
+  try {
+    let fail!: (error: Error) => void;
+    const startupError = new Promise<never>((_, reject) => { fail = reject; });
+    const starting = createWorker('eng', 1, {
+      workerPath,
+      ...(inApk ? { workerBlobURL: false, langPath: '/ocr', cacheMethod: 'none' as const, corePath: '/ocr/tesseract-core-lstm.wasm.js' } : {}),
+      errorHandler: () => fail(new Error('Unable to start the card reader.')),
       logger: (message) => {
         if (message.status === 'recognizing text' && typeof message.progress === 'number') progressHandler?.(30 + Math.round(message.progress * 70));
       },
-    }).catch((error) => { workerPromise = null; throw error; });
+    });
+    try { return await withDeadline(Promise.race([starting, startupError]), 30000); }
+    catch (e) { void starting.then(w => w.terminate()).catch(() => undefined); throw e; }
+  } finally {
+    if (inApk) { URL.revokeObjectURL(workerPath); URL.revokeObjectURL(languageUrl); }
   }
+}
+
+function getOcrWorker(): Promise<OcrWorker> {
+  if (!workerPromise) workerPromise = startReader().catch(() => {
+    workerPromise = null;
+    throw new Error('Card reader unavailable. Please try again or enter the details manually.');
+  });
   return workerPromise;
 }
 
@@ -298,17 +354,25 @@ export async function extractIdentityFromImages(
   onProgress?.(20);
 
   const needsOcr = kind === 'abha' || !qrFields.fullName || !qrFields.gender || !qrFields.yearOfBirth || !qrFields.address || !qrFields.village || !qrFields.pincode;
-  if (!needsOcr) { onProgress?.(100); return qrFields; }
+  if (!needsOcr && qrFields.aadhaarNumber && qrFields.aadhaarValid) { onProgress?.(100); return qrFields; }
 
   // 2. OCR on the printed text, only for what the QR did not give.
+  clearTimeout(idleTimer);
   progressHandler = onProgress;
   try {
     const worker = await getOcrWorker();
     onProgress?.(30);
     const texts: string[] = [];
-    for (const image of imageElements) {
-      const result = await worker.recognize(preprocessForOcr(image));
-      texts.push(result.data.text);
+    for (const [index, image] of imageElements.entries()) {
+      progressHandler = p => onProgress?.(30 + Math.round((70 * index + p - 30) / imageElements.length));
+      try {
+        const result = await withDeadline(worker.recognize(preprocessForOcr(image)), 45000);
+        texts.push(result.data.text);
+      } catch {
+        workerPromise = null;
+        void worker.terminate().catch(() => undefined);
+        throw new Error('Could not read the card. Try a clearer photo or enter the details manually.');
+      }
     }
     const ocrFields = parseIdentityOcrText(texts.join('\n'), kind);
     const merged = mergeFields(ocrFields, qrFields);
@@ -317,6 +381,10 @@ export async function extractIdentityFromImages(
     }
     onProgress?.(100);
     return merged;
+  } catch (error) {
+    // A usable QR result must survive a failed text pass. Missing fields stay editable.
+    if (qrFields.fullName || qrFields.yearOfBirth || qrFields.address) return qrFields;
+    throw error;
   } finally {
     progressHandler = undefined;
     scheduleIdleRelease();

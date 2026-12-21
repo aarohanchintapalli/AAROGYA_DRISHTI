@@ -80,5 +80,11 @@ export function downloadPrescriptionPdf(rx: any, patientName: string): void {
 
   doc.setFontSize(8); doc.setTextColor(140, 150, 145);
   doc.text('Issued through Aarogya-Drishti (simulation). Verify with your doctor before use.', width / 2, 287, { align: 'center' });
+  if (window.DrishtiPortal?.savePrescription) {
+    // WebView does not handle jsPDF's blob download. Android's system picker
+    // writes these same bytes only to a destination selected by the user.
+    window.DrishtiPortal.savePrescription(doc.output('datauristring').split(',')[1]);
+    return;
+  }
   doc.save(`prescription-${rx.prescriptionId || 'aarogya'}.pdf`);
 }

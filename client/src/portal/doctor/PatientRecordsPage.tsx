@@ -27,7 +27,7 @@ interface Records {
 const RISK_TONE = { low: 'green', moderate: 'amber', high: 'red' } as const;
 
 /** Loads a patient image through the scope-checked doctor records proxy. */
-const RecordImage: React.FC<{ patientId: string; fileId: string; alt: string }> = ({ patientId, fileId, alt }) => {
+const RecordImage: React.FC<{ patientId: string; fileId: string; alt: string; placeholder?: boolean }> = ({ patientId, fileId, alt, placeholder = true }) => {
   const [src, setSrc] = useState('');
   useEffect(() => {
     let url = ''; let alive = true;
@@ -37,7 +37,8 @@ const RecordImage: React.FC<{ patientId: string; fileId: string; alt: string }> 
       .catch(() => undefined);
     return () => { alive = false; if (url) URL.revokeObjectURL(url); };
   }, [patientId, fileId]);
-  return src ? <img className="adp-record-img" src={src} alt={alt} draggable={false} /> : <div className="adp-record-img adp-record-img-empty"><Icon.camera size={22} /></div>;
+  if (!src) return placeholder ? <div className="adp-record-img adp-record-img-empty"><Icon.camera size={22} /></div> : null;
+  return <img className="adp-record-img" src={src} alt={alt} draggable={false} onError={() => setSrc('')} />;
 };
 
 export const PatientRecordsPage: React.FC<{ t: Translate; lang: LanguageCode; currentUser: any; initialPatientId?: string }> = ({ t, lang, initialPatientId }) => {
@@ -74,7 +75,7 @@ export const PatientRecordsPage: React.FC<{ t: Translate; lang: LanguageCode; cu
 
       {records && p && (
         <>
-          <Card>
+          <Card className="adp-record-profile">
             <div className="adp-record-head">
               <span className="adp-appt-avatar" style={{ width: 64, height: 64, fontSize: '1.2rem' }}>{p.fullName.split(/\s+/).map((x) => x[0]).slice(0, 2).join('').toUpperCase()}</span>
               <div style={{ flex: 1, minWidth: 0 }}>
@@ -94,21 +95,36 @@ export const PatientRecordsPage: React.FC<{ t: Translate; lang: LanguageCode; cu
             </dl>
           </Card>
 
-          <div className="adp-grid-2">
-            <Card title={`${t('records.screenings')} (${records.screenings.length})`} icon="scan">
+          <div className="adp-grid-2 adp-record-history">
+            <Card className="adp-record-screenings" title={`${t('records.screenings')} (${records.screenings.length})`} icon="scan">
               {!records.screenings.length ? <Empty icon="scan">{t('records.none')}</Empty> : (
                 <div className="adp-list">
-                  {records.screenings.map((s) => (
-                    <article key={s.screeningId} className="adp-record-item">
-                      {s.imageRef ? <RecordImage patientId={p.patientId} fileId={s.imageRef} alt={s.screeningId} /> : <div className="adp-record-img adp-record-img-empty"><Icon.scan size={22} /></div>}
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div className="adp-appt-title"><strong>{fmtDateTime(s.createdAt, lang)}</strong><StatusPill tone={RISK_TONE[s.riskLevel]}>{t(`result.${s.riskLevel}`)}</StatusPill><span className="adp-tag-demo">{t('common.demoAi')}</span></div>
+                  {records.screenings.map((s, index) => (
+                    <details key={s.screeningId} className="adp-record-item" open={index === 0}>
+                      <summary>
+                        {s.imageRef && <RecordImage patientId={p.patientId} fileId={s.imageRef} alt={s.screeningId} placeholder={false} />}
+                        <span className="adp-record-overview">
+                          <strong>{fmtDateTime(s.createdAt, lang)}</strong>
+                          <span className="adp-appt-title">
+                            <StatusPill tone={RISK_TONE[s.riskLevel]}>{t(`result.${s.riskLevel}`)}</StatusPill>
+                            <span className="adp-tag-demo">{t('common.demoAi')}</span>
+                          </span>
+                        </span>
+                        <Icon.chevron className="adp-record-chevron" />
+                      </summary>
+                      <div className="adp-record-report">
                         <ModelComparison t={t} screening={s} compact />
-                        {s.summary && <p className="adp-muted">{s.summary}</p>}
-                        {s.possibleConditions.length > 0 && <div className="adp-chips" style={{ marginTop: 6 }}>{s.possibleConditions.map((c) => <span key={c} className="adp-chip">{c}</span>)}</div>}
-                        <small className="adp-muted">{s.performedBy ? t('records.performedBy', { name: s.performedBy }) : ''}{s.confidence !== null ? ` · ${Math.round(s.confidence * 100)}%` : ''} · {s.clinicianReview.status === 'PENDING' ? t('result.reviewPending') : t('result.reviewDone')}</small>
+                        {s.summary && <p>{s.summary}</p>}
+                        {s.possibleConditions.length > 0 && <div className="adp-chips">{s.possibleConditions.map((c) => <span key={c} className="adp-chip">{c}</span>)}</div>}
+                        <small className="adp-muted">
+                          {[
+                            s.performedBy && t('records.performedBy', { name: s.performedBy }),
+                            s.confidence !== null && `${Math.round(s.confidence * 100)}%`,
+                            s.clinicianReview.status === 'PENDING' ? t('result.reviewPending') : t('result.reviewDone'),
+                          ].filter(Boolean).join(' · ')}
+                        </small>
                       </div>
-                    </article>
+                    </details>
                   ))}
                 </div>
               )}

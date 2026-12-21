@@ -160,6 +160,10 @@
 .adp-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--adp-border); }
 .adp-card-head h2 { display: flex; align-items: center; gap: 10px; font-size: 1.08rem; }
 .adp-card-head h2 svg { color: var(--adp-primary); }
+.adp-rx-card .adp-card-head { flex-wrap: wrap; }
+.adp-rx-card .adp-card-head h2 { overflow-wrap: anywhere; }
+.adp-rx-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.adp-rx-actions .adp-btn { white-space: normal; min-height: 44px; }
 .adp-link { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; padding: 4px 0; color: var(--adp-primary) !important; font-weight: 700; font-size: .9rem; cursor: pointer; }
 .adp-grid-2 { display: grid; gap: 18px; grid-template-columns: 1fr; }
 @media (min-width: 900px) { .adp-grid-2 { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); } .adp-card { padding: 22px; } }
@@ -524,7 +528,33 @@
 /* ---------- Patient records ---------- */
 .adp-records-search { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
 .adp-record-head { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
-.adp-record-item { display: flex; gap: 12px; align-items: flex-start; padding: 12px; border: 1px solid var(--adp-border); border-radius: 12px; }
+.adp-records-search .adp-field { min-width: min(100%, 11rem); }
+.adp-records-search .adp-btn, .adp-record-profile .adp-pill { white-space: normal; }
+.adp-record-profile, .adp-record-history { overflow-wrap: anywhere; }
+.adp-record-history { align-items: start; }
+.adp-record-item { border: 1px solid var(--adp-border); border-radius: 12px; }
+.adp-record-item[open] { border-color: var(--adp-primary-tint); }
+.adp-record-item summary { display: flex; gap: 10px; align-items: center; list-style: none; padding: 12px; cursor: pointer; }
+.adp-record-item summary::-webkit-details-marker { display: none; }
+.adp-record-overview { display: grid; min-width: 0; flex: 1; gap: 6px; }
+.adp-record-item .adp-record-img { width: clamp(52px, 15vw, 76px); height: clamp(52px, 15vw, 76px); object-fit: contain; }
+.adp-record-chevron { flex: none; color: var(--adp-primary); }
+.adp-record-item[open] .adp-record-chevron { transform: rotate(90deg); }
+.adp-record-report { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); padding: 0 12px 12px; font-size: .95rem; }
+.adp-record-report .adp-compare { grid-template-columns: minmax(0, 1fr); margin: 0; }
+.adp-record-report .adp-compare-col { font-size: .95rem; }
+.adp-record-report .adp-stack > strong { overflow-wrap: anywhere; }
+.adp-record-report .adp-model-toggle { white-space: normal; min-height: 44px; width: 100%; }
+@media (max-width: 480px) {
+  .adp-record-screenings { padding: 12px; }
+  .adp-record-item summary { gap: 8px; padding: 10px; }
+  .adp-record-report { padding: 0 8px 12px; }
+}
+@media (max-width: 350px) {
+  .adp-record-overview strong { font-size: .9rem; }
+  .adp-record-overview .adp-appt-title { gap: 4px; }
+  .adp-record-overview .adp-pill, .adp-record-overview .adp-tag-demo { padding-inline: 6px; }
+}
 .adp-record-img { display: block; width: 96px; height: 96px; flex: none; object-fit: cover; border-radius: 10px; border: 1px solid var(--adp-border); background: var(--adp-surface-2); }
 .adp-record-img-empty { display: grid; place-items: center; color: var(--adp-text-3); }
 .adp-record-rx { padding: 10px 0; border-bottom: 1px solid var(--adp-border); display: grid; gap: 6px; }
@@ -797,3 +827,28 @@
 .adp-syncbar.is-syncing .adp-syncbar-dot { animation: adp-sync-pulse 1s ease-in-out infinite; }
 .adp-syncbar.is-synced { background: #e8f7ee; color: #18663a; border-color: #bfe5cd; }
 @keyframes adp-sync-pulse { 50% { opacity: 0.25; } }
+
+/* Keep the in-page Back link and leave registration controls unobstructed. */
+body:has(.adp-card-registration) :is(.global-back-button, .ai-robot-floating-container) { display: none; }
+body:has(.adp-card-dialog[open]) { overflow: hidden; }
+.adp-card-dialog {
+  position: fixed; inset: 0; margin: auto; padding: 16px;
+  width: min(640px, calc(100vw - 20px)); max-width: none;
+  max-height: calc(100vh - 30px); max-height: calc(100dvh - 30px);
+  border: 0; border-radius: 18px; overflow: auto; background: var(--adp-surface, white);
+  color: var(--adp-text, #143445); overscroll-behavior: contain;
+}
+.adp-card-dialog::backdrop { background: rgba(5, 24, 37, .88); }
+.adp-card-dialog .adp-camera { justify-items: center; gap: 12px; }
+.adp-card-dialog .adp-camera-view { width: min(100%, 66vh); width: min(100%, 66dvh); }
+.adp-card-dialog .adp-camera-actions { width: 100%; flex-wrap: nowrap; align-items: stretch; }
+.adp-card-dialog .adp-camera-actions .adp-btn { min-height: 48px; padding: 9px 14px; }
+.adp-card-dialog .adp-camera-hint { bottom: 3px; font-size: .77rem; max-width: 100%; white-space: normal; }
+.adp-card-registration .adp-card-pair { grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
+.adp-card-registration .adp-card-slot, .adp-card-registration .adp-card-preview { min-width: 0; }
+.adp-card-registration .adp-card-preview img { max-height: 145px; }
+@media (max-height: 520px) {
+  .adp-card-dialog .adp-camera { grid-template-columns: minmax(0, 1fr) minmax(145px, 30%); gap: 8px; }
+  .adp-card-dialog .adp-camera-view { grid-row: 1 / 4; grid-column: 1; width: min(100%, 95vh); max-height: none; }
+  .adp-card-dialog .adp-camera-actions { flex-direction: column-reverse; }
+}

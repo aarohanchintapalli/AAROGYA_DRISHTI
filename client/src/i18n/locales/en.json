@@ -350,6 +350,7 @@
       "more": "More"
     },
     "common": {
+      "refresh": "Refresh",
       "loading": "Loading…",
       "retry": "Try again",
       "cancel": "Cancel",
@@ -1073,6 +1074,10 @@
         "cameraHelp": "Hold the card flat inside the box, in good light.",
         "cameraError": "Camera is not available. Please choose a photo instead.",
         "reading": "Reading your card… {p}%",
+        "cameraDenied": "Allow camera access in the app settings, or choose an image from your gallery.",
+        "backRequired": "Add the back photo before continuing.",
+        "cardReview": "Review the details on the next screen. Enter any missing digits below.",
+        "cardRetry": "Could not read the card. Retake it in good light or enter the details manually.",
         "readCard": "Read my card",
         "aadhaarNumber": "Aadhaar number (checked on this phone only)",
         "aadhaarValid": "Aadhaar number looks correct",
@@ -1509,6 +1514,9 @@
       "autoDetectHint": "Recognises spoken Telugu, Hindi or English automatically",
       "soundOn": "Turn sound on",
       "soundOff": "Turn sound off",
+      "androidWakeConsent": "Listen for “Hey Drishti” while this dashboard is open? Wake detection runs on your phone. Pause after the phrase. Your next spoken question may be sent to the app server. You can turn this off at any time.",
+      "androidWakeUnavailable": "Hey Drishti is off. Check microphone access, close other apps using the mic and make sure your phone has free space. Then try again.",
+      "androidWakeType": "Voice questions are unavailable right now. Please type your question.",
       "wakeOn": "“Hey Drishti” is on",
       "wakeOff": "Turn on “Hey Drishti”",
       "listening": "Listening…",

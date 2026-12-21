@@ -46,18 +46,22 @@ export const isNetworkError = (error: unknown) => error instanceof ApiError ? er
 async function send(path: string, init: RequestInit): Promise<Response> {
   const headers: Record<string, string> = { Authorization: `Bearer ${accessToken()}`, ...(init.headers as Record<string, string> || {}) };
   if (init.body && !(init.body instanceof FormData) && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
-  return fetch(path, { ...init, headers });
+  return fetch(path, { ...init, headers, ...(path.endsWith('&androidAlerts=1') ? { cache: 'no-store' as const } : {}) });
 }
 
 export async function api<T = any>(path: string, init: RequestInit = {}): Promise<T> {
   const offlineReadable = isOfflineReadable(path, init);
+  const owner = cacheKey(path);
+  const bridge = typeof window === 'undefined' ? undefined : window.DrishtiPortal;
+  const alerts = bridge?.syncAlerts && path === '/api/v1/notifications?limit=1';
+  const requestPath = alerts ? path + '&androidAlerts=1' : path;
   let response: Response;
   try {
-    response = await send(path, init);
+    response = await send(requestPath, init);
     // Expired access token: refresh once and retry, so the user stays signed in until they log out.
     if (response.status === 401) {
       const refreshed = await refreshStoredAuth().catch(() => null);
-      if (refreshed) response = await send(path, init);
+      if (refreshed) response = await send(requestPath, init);
     }
   } catch (cause) {
     if (offlineReadable) {
@@ -76,7 +80,19 @@ export async function api<T = any>(path: string, init: RequestInit = {}): Promis
   if (!response.ok || !payload?.success) {
     throw new ApiError(payload?.error?.message || payload?.message || `Request failed (${response.status})`, response.status, payload?.error?.code);
   }
-  if (offlineReadable) void db.apiCache.put({ key: cacheKey(path), data: payload.data, savedAt: Date.now() }).catch(() => undefined);
+  if (owner !== cacheKey(path)) throw new ApiError('Session changed', 401);
+  if (alerts && payload.data) {
+    const { alertToken, unreadCount, latestId } = payload.data;
+    delete payload.data.alertToken; // never store the polling grant in the offline cache
+    if (alertToken) bridge.syncAlerts?.(alertToken, unreadCount, latestId || '');
+  }
+  if (bridge?.syncAppointments && ['/api/v1/consultations/appointments/my', '/api/v1/consultations/doctor/appointments'].includes(path)
+    && Array.isArray(payload.data?.appointments)) {
+    const slots = payload.data.appointments.filter((item: AppointmentItem) => item.status === 'confirmed')
+      .map((item: AppointmentItem) => Date.parse(item.slotStartTime)).filter(Number.isFinite);
+    bridge.syncAppointments(JSON.stringify(slots));
+  }
+  if (offlineReadable) void db.apiCache.put({ key: owner, data: payload.data, savedAt: Date.now() }).catch(() => undefined);
   return payload.data as T;
 }
 

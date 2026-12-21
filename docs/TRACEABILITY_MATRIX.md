@@ -505,3 +505,7 @@ Owner-requested exact patient-ID lookup across facilities: implemented in `patie
 ## Local research model
 
 - The local add-on trains three image-level classifiers, withholds any that miss the validation criteria and leaves saved clinician assessments unchanged. See [training notes](LOCAL_PHOTO_REPORT.md), scripts/check_oral_patterns.py and server/tests/patternChecks.test.ts.
+
+### Android background alerts
+
+The [unread-count contract](ANDROID_ALERTS.md) is implemented in `server/src/modules/notification/androidAlerts.ts` and `notificationRoutes.ts`. See `server/tests/androidAlerts.test.ts` for coverage of session validity, scope and data minimization. Android uses `AlertJob.java` and `AppointmentReminder.java`.

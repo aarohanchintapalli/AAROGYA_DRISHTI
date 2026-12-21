@@ -9,7 +9,7 @@ if (!$UseExistingAndroidBuild) {
     if ($LASTEXITCODE) { throw 'Build the Android offline assets first.' }
 }
 New-Item -ItemType Directory -Force -Path assets | Out-Null
-Copy-Item ..\android-local\app\build\render132\offlineAssets\villages.json assets\
+Copy-Item ..\android-local\app\build\render133\offlineAssets\villages.json assets\
 Copy-Item ..\android-local\app\src\main\res\drawable-nodpi\drishti_mark.png assets\brand.png
 @("sdk.dir=$($env:ANDROID_HOME.Replace('\','/'))","flutter.sdk=$($FlutterDir.Replace('\','/'))") | Set-Content android\local.properties -Encoding ascii
 $rev = git rev-parse --short HEAD

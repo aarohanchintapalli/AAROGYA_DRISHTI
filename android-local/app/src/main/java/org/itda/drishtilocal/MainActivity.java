@@ -20,6 +20,42 @@ public final class MainActivity extends Activity {
     private static final String ROOT="https://appassets.androidplatform.net";
     private WebView web;
     private PhotoEngine engine;
+    private final PrescriptionExport export = new PrescriptionExport(this);
+    private boolean inPortal() {
+        if (isDestroyed() || isFinishing() || web == null || web.getUrl() == null) return false;
+        Uri u = Uri.parse(web.getUrl());
+        return local(u) && "1".equals(u.getQueryParameter("portal"));
+    }
+    private final DashboardWake wake = new DashboardWake(this, result -> {
+        if (inPortal()) web.evaluateJavascript("window.dispatchEvent(new CustomEvent('drishti:wake',{detail:'" + result + "'}))", null);
+    });
+    private final class PortalBridge {
+        @JavascriptInterface public void setWake(boolean enabled, String language) {
+            runOnUiThread(() -> wake.setEnabled(enabled && inPortal(), language));
+        }
+        @JavascriptInterface public void savePrescription(String pdf) {
+            runOnUiThread(() -> { if (inPortal()) export.choose(pdf); });
+        }
+        @JavascriptInterface public void syncAlerts(String grant, int count, String latest) {
+            runOnUiThread(() -> { if (inPortal()) AlertJob.sync(MainActivity.this, grant, count, latest); });
+        }
+        @JavascriptInterface public void syncAppointments(String times) {
+            runOnUiThread(() -> { if (inPortal()) AppointmentReminder.sync(MainActivity.this, times); });
+        }
+        @JavascriptInterface public void clearAlerts() {
+            runOnUiThread(() -> { if (inPortal()) AlertJob.clear(MainActivity.this); });
+        }
+        @JavascriptInterface public void notifyUnread(int count) {
+            runOnUiThread(() -> { if (inPortal()) PortalAlerts.update(MainActivity.this, count); });
+        }
+    }
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent.getBooleanExtra("alerts", false) && inPortal())
+            web.evaluateJavascript(intent.getBooleanExtra("appointments",false)
+                ? "window.dispatchEvent(new Event('drishti:appointments'))"
+                : "window.dispatchEvent(new Event('drishti:notifications'))", null);
+    }
     private ValueCallback<Uri[]> chooser;
     private PermissionRequest camera;
     private Uri output;
@@ -96,7 +132,11 @@ public final class MainActivity extends Activity {
         settings.setSupportMultipleWindows(false);
         engine=new PhotoEngine(web);
         web.addJavascriptInterface(engine,"DrishtiDevice");
+        web.addJavascriptInterface(new PortalBridge(),"DrishtiPortal");
         web.setWebViewClient(new WebViewClient(){
+            @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+                wake.setEnabled(false, null);
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r){
                 return !local(r.getUrl()) || !"/".equals(r.getUrl().getPath());
             }
@@ -140,6 +180,8 @@ public final class MainActivity extends Activity {
         String action=getPackageName().equals("org.itda.drishtiflutter") ? getIntent().getStringExtra("entry") : null;
         String lang=getIntent().getStringExtra("language");
         Uri.Builder start=Uri.parse(ROOT+"/").buildUpon();
+        if (getIntent().getBooleanExtra("alerts", false))
+            start.appendQueryParameter("portal","1").appendQueryParameter("alerts",getIntent().getBooleanExtra("appointments",false) ? "appointments" : "1");
         if ("connect".equals(action))
             start.appendQueryParameter("entry",action);
         if (Arrays.asList("te","hi","en").contains(lang))
@@ -190,6 +232,10 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int code,int result,Intent data){
         super.onActivityResult(code,result,data);
+        if(code == PrescriptionExport.SAVE){
+            export.finish(result == RESULT_OK && data != null ? data.getData() : null);
+            return;
+        }
         Uri uri=code==CAPTURE?output:data==null?null:data.getData();
         if(code==CAPTURE && output!=null) revokeUriPermission(output,Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_READ_URI_PERMISSION);
         finishChoice(result==RESULT_OK && uri!=null && "content".equals(uri.getScheme())?uri:null);
@@ -197,8 +243,18 @@ public final class MainActivity extends Activity {
     @Override public void onBackPressed(){
         if(web.canGoBack())web.goBack();else super.onBackPressed();
     }
+    @Override protected void onResume() {
+        super.onResume();
+        wake.setResumed(true);
+    }
+    @Override protected void onPause() {
+        wake.setResumed(false);
+        super.onPause();
+    }
     @Override public void onDestroy(){
+        wake.setEnabled(false, null);
         finishChoice(null);
+        export.clear();
         engine.close();
         web.destroy();
         if(temp!=null)temp.delete();

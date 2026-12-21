@@ -64,12 +64,15 @@ function parseAadhaarOcrText(text: string): ExtractedIdentityFields {
       : /^(?:transgender|t)$/.test(genderValue || '') ? 'transgender' : undefined;
   const genderDisplay = gender === 'transgender' ? 'Transgender' : gender === 'male' ? 'Male' : gender === 'female' ? 'Female' : undefined;
 
-  const aadhaarMatch = joined.match(/\b([2-9]\d{3})[\s-]?([0-9]{4})[\s-]?([0-9]{4})\b/);
+  // The name parser ignores numeric-only lines. Card numbers and PINs often
+  // occupy their own lines, so read these from the original text instead.
+  const numericText = text.replace(/[ \t]+/g, ' ');
+  const aadhaarMatch = numericText.match(/\b([2-9]\d{3})[\s-]?([0-9]{4})[\s-]?([0-9]{4})\b/);
   const aadhaarDigits = aadhaarMatch?.slice(1).join('');
   const aadhaarValid = aadhaarDigits ? isValidAadhaarNumber(aadhaarDigits) : undefined;
   const maskedIdentity = aadhaarDigits ? `XXXX-XXXX-${aadhaarDigits.slice(-4)}` : undefined;
 
-  const pincodeMatches = Array.from(joined.matchAll(/\b([1-9]\d{5})\b/g)).map((match) => match[1]);
+  const pincodeMatches = Array.from(numericText.matchAll(/\b([1-9]\d{5})\b/g)).map((match) => match[1]);
   const pincode = pincodeMatches.find((value) => !aadhaarDigits?.includes(value));
   const addressStart = joined.search(/(?:Address\s*[:\-–]?|(?:S\s*\/\s*O|D\s*\/\s*O|W\s*\/\s*O|C\s*\/\s*O)\s*[:\-–]?)/i);
   let address = addressStart >= 0 ? joined.slice(addressStart).replace(/^(?:Address\s*[:\-–]?|(?:S\s*\/\s*O|D\s*\/\s*O|W\s*\/\s*O|C\s*\/\s*O)\s*[:\-–]?)/i, '').trim() : undefined;

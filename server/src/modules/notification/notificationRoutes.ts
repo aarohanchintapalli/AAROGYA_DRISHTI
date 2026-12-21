@@ -6,6 +6,7 @@ import { auditTag } from '../../middleware/auditTag.js';
 import { authorizeCapability } from '../auth/authorizationEngine.js';
 import { validate } from '../../middleware/validate.js';
 import { Notification } from './notificationModel.js';
+import { androidAlertOwner, issueAndroidAlertToken } from './androidAlerts.js';
 import { NotificationPreferences } from './notificationPreferencesModel.js';
 import { NotificationQueue } from './notificationQueue.js';
 import { NOTIFICATION_TEMPLATES } from './templates.js';
@@ -13,6 +14,19 @@ import { SyncLedger } from '../patient/syncLedgerModel.js';
 import { runInTransaction } from '../../utils/transaction.js';
 
 const router = Router();
+
+async function unreadSummary(recipientId: string) {
+  const [summary] = await Notification.aggregate<{ unreadCount: number; latestId: string }>([
+    { $match: { recipientId, read: false } },
+    { $sort: { createdAt: -1, _id: -1 } },
+    { $group: {
+      _id: null,
+      unreadCount: { $sum: 1 },
+      latestId: { $first: { $ifNull: ['$notificationId', { $toString: '$_id' }] } },
+    } },
+  ]);
+  return { unreadCount: summary?.unreadCount ?? 0, latestId: summary?.latestId ?? '' };
+}
 
 const EnqueueNotificationSchema = z.object({
   recipientId: z.string().optional(),
@@ -78,17 +92,25 @@ router.get(
       }
 
       const total = await Notification.countDocuments(filter);
-      const unreadCount = await Notification.countDocuments({ recipientId: userId, read: false });
+      const alertsRequested = req.query.androidAlerts === '1';
+      const unread = alertsRequested
+        ? await unreadSummary(userId)
+        : { unreadCount: await Notification.countDocuments({ recipientId: userId, read: false }) };
 
       const notifications = await Notification.find(filter)
         .sort({ createdAt: -1 })
         .skip((page - 1) * limit)
         .limit(limit);
 
+      if (alertsRequested) res.set('Cache-Control', 'private, no-store');
+      const alertToken = alertsRequested
+        ? await issueAndroidAlertToken(userId, req.user!.deviceSessionId)
+        : undefined;
       res.status(200).envelope({
+        ...(alertToken ? { alertToken } : {}),
         notifications,
         total,
-        unreadCount,
+        ...unread,
         page,
         limit,
         totalPages: Math.ceil(total / limit),
@@ -98,6 +120,22 @@ router.get(
     }
   }
 );
+
+// The scoped credential never authenticates a general API request. Return only
+// a count and a deduplication key, even if the caller supplies filters.
+router.get('/android-count', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  res.set('Cache-Control', 'private, no-store');
+  try {
+    const recipientId = await androidAlertOwner(req.headers.authorization);
+    if (!recipientId) {
+      res.envelopeError('INVALID_ALERT_TOKEN', 'Alert authorization is unavailable or expired.', undefined, 401);
+      return;
+    }
+    res.envelope(await unreadSummary(recipientId));
+  } catch (err) {
+    next(err);
+  }
+});
 
 // ==========================================
 // 2. Enqueue / Dispatch Notification
