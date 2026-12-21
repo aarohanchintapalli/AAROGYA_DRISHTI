@@ -1,0 +1,14 @@
+{
+  "count": 303,
+  "reviewThreshold": 0.6,
+  "liningVersion": "v4.1.0-efficientnet_b0-whitepatch-20261217",
+  "dentalVersion": "v4.0.0-dental-efficientnet_b0-combined-20261217-2label",
+  "medians": {
+    "typical": 0.0113,
+    "irritation": 0.4915,
+    "patch_to_monitor": 0.0409,
+    "high_concern": 0.1072,
+    "caries": 0.0014,
+    "gingivitis": 0.0027
+  }
+}

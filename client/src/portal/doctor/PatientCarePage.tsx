@@ -1,3 +1,4 @@
+import { PhotoReview } from './PhotoReview';
 import React, { useEffect, useRef, useState } from 'react';
 import { LanguageCode } from '../../i18n';
 import { AiOralHealthEngine } from '../../components/AiEngine/AiOralHealthEngine';
@@ -80,6 +81,7 @@ export const PatientCarePage: React.FC<{ t: Translate; lang: LanguageCode; user:
     {(error || listError) && <Notice tone="error">{error || listError}</Notice>}
     {message && <Notice>{message}</Notice>}
     {screening && selected?.canTreat && <>
+      <PhotoReview key={selected.patient.patientId} patientId={selected.patient.patientId} t={t} lang={lang} />
       <Card><button className="adp-btn adp-btn-outline" onClick={() => setPrescribing(true)}>{t('records.prescribe')}</button></Card>
       <AiOralHealthEngine key={selected.patient.patientId} patientId={selected.patient.patientId} patientName={selected.patient.fullName} hospitalId={user.hospitalId} userRole={user.role} token={accessToken()} currentLang={lang} />
       {prescribing && <PrescriptionModal patientId={selected.patient.patientId} patientName={selected.patient.fullName} doctorName={user.fullName} currentLang={lang} onClose={() => setPrescribing(false)} onPrescriptionCreated={() => { setPrescribing(false); void prescriptions.reload(); }} />}

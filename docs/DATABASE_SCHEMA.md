@@ -421,6 +421,9 @@ erDiagram
 ---
 
 ### 2.19 Collection: `aiscreenings`
+
+Rejected screening uploads create no screening record or new photo-based self-consent. The mouth verification score is transient. No database migration is required.
+
 - **Module:** AI Engine (Multi-Disease Oral Screening: Modules A, B, C & Consolidated Report)
 - **Purpose:** Stores multi-factor AI oral screening assessments combining mucosal lesion models, multi-label dental examination, and patient-reported risk history.
 - **Fields:**
@@ -562,3 +565,8 @@ No persisted schema change. Exact-ID record reads by verified doctors may span f
 ### Reference data: LGD villages (2026-12-21)
 - `server/src/modules/reference/asrLgdVillages.ts` is generated from LGD (snapshot 2026-12-08). It holds 3,311 revenue villages in 23 mandals, each with LGD code, Census 2011 code and LGD PIN code.
 - Since 2025-12-31, the Rampachodavaram and Chinturu divisions are in Polavaram district (`currentDistrict`).
+
+
+## Local research model
+
+There is no new patient storage. Additional scores are transient. Research features, training splits, evaluation and parameters are local files outside the working tree. Patient uploads are excluded from training.

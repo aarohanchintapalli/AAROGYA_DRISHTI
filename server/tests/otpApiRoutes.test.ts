@@ -149,6 +149,8 @@ describe('OTP API Routes Suite (/api/otp)', () => {
 
       expect(res.status).toBe(200);
       expect(res.body.phoneToken).toBeTruthy();
+      expect(res.body.accessToken).toBeTruthy();
+      expect(res.body.user.role).toBe('patient');
 
       // Verify JWT payload
       const decoded = jwt.verify(res.body.phoneToken, testSecret) as { phone: string; purpose: string; exp: number };
@@ -262,15 +264,31 @@ describe('OTP API Routes Suite (/api/otp)', () => {
       expect(regRes.body.data.accessToken).toBeTruthy();
     });
 
-    it('allows 1-click demo patient login via /api/otp/login with demo code 123456', async () => {
-      const loginRes = await request(app)
-        .post('/api/otp/login')
-        .send({ phone: mockPhone, otp: '123456' });
+    it('rejects login with no issued challenge or a registration challenge', async () => {
+      const login = () => request(app).post('/api/otp/login').send({ phone: mockPhone, otp: '123456', purpose: 'REGISTER' });
+      expect((await login()).status).toBe(400);
+      await request(app).post('/api/otp/send').send({ phone: mockPhone, purpose: 'REGISTER' }).expect(200);
+      expect((await login()).status).toBe(400);
+    });
+
+    it('accepts a requested demo LOGIN code once, even with concurrent submissions', async () => {
+      const sent = await request(app).post('/api/otp/send').send({ phone: mockPhone, purpose: 'LOGIN' }).expect(200);
+      const login = () => request(app).post('/api/otp/login').send({ phone: mockPhone, otp: sent.body.demoOtp });
+      const results = await Promise.all([login(), login()]);
+      expect(results.map(r => r.status).sort()).toEqual([200, 400]);
+      const loginRes = results.find(r => r.status === 200)!;
 
       expect(loginRes.status).toBe(200);
       expect(loginRes.body.accessToken).toBeTruthy();
       expect(loginRes.body.user).toBeTruthy();
       expect(loginRes.body.user.role).toBe('patient');
+      expect((await login()).status).toBe(400);
+    });
+
+    it('rejects expired login codes before database TTL cleanup', async () => {
+      const sent = await request(app).post('/api/otp/send').send({ phone: mockPhone, purpose: 'LOGIN' }).expect(200);
+      inMemoryOtpStore.get(`${mockPhone}:LOGIN`)!.expiresAt = new Date(0);
+      await request(app).post('/api/otp/login').send({ phone: mockPhone, otp: sent.body.demoOtp }).expect(400);
     });
   });
 });

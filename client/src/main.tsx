@@ -1,3 +1,5 @@
+import { DeviceHome } from './DeviceHome';
+import { androidDevice } from './services/deviceInference';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { installApiBaseUrl } from './services/apiBase';
@@ -13,10 +15,11 @@ import './styles/theme.css';
 import { startAutoSync } from './offline/autoSync';
 
 installApiBaseUrl();
-startAutoSync();
+const localHome = androidDevice && !location.search.includes('portal');
+if(!localHome) startAutoSync();
 
 // Register Service Worker for PWA Offline Caching (Production only)
-if ('serviceWorker' in navigator) {
+if (!androidDevice && 'serviceWorker' in navigator) {
   if (import.meta.env.PROD) {
     window.addEventListener('load', () => {
       navigator.serviceWorker
@@ -48,11 +51,11 @@ if ('serviceWorker' in navigator) {
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <ErrorBoundary>
-      <ThemeProvider>
+      {localHome ? <DeviceHome /> : <ThemeProvider>
           <GlobalNavigationShell>
             <App />
           </GlobalNavigationShell>
-      </ThemeProvider>
+      </ThemeProvider>}
     </ErrorBoundary>
   </React.StrictMode>
 );

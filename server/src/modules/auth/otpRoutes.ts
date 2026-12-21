@@ -111,107 +111,84 @@ otpRouter.post('/send', limiter, async (req: Request, res: Response) => {
  * Enforces max 5 attempts, deletes single-use OTP, and returns 10m phoneToken
  * If purpose is 'LOGIN', also returns authenticated user session
  */
-otpRouter.post('/verify', limiter, async (req: Request, res: Response) => {
-  const { phone, otp, purpose = 'REGISTER', deviceName, deviceId } = req.body || {};
-  const key = `${phone}:${purpose}`;
+otpRouter.post('/verify', limiter, verifyChallenge(false));
+otpRouter.post('/login', limiter, verifyChallenge(true));
 
-  let rec: any = null;
-  const isMongoActive = Boolean(mongoose.connection && mongoose.connection.readyState === 1);
-
-  if (isMongoActive) {
-    rec = await Otp.findOne({ phone, purpose }).catch(() => null);
-  }
-  if (!rec) {
-    rec = inMemoryOtpStore.get(key);
-  }
-
-  if (!rec) {
-    return res.status(400).json({ message: 'OTP expired or not requested' });
-  }
-
-  if (rec && rec.attempts >= 5) {
-    inMemoryOtpStore.delete(key);
-    if (isMongoActive && typeof rec.deleteOne === 'function') {
-      await rec.deleteOne().catch(() => null);
+// /send stores bcrypt challenges. Verify once here instead of passing the
+// consumed code to the separate patient OTP service's challenge store.
+function verifyChallenge(loginOnly: boolean) {
+  return async (req: Request, res: Response) => {
+    const { phone, otp, deviceName, deviceId } = req.body || {};
+    const purpose = loginOnly ? 'LOGIN' : (req.body?.purpose ?? 'REGISTER');
+    if (typeof phone !== 'string' || !validPhone(phone) || !['LOGIN', 'REGISTER', 'RESET'].includes(purpose)) {
+      return res.status(400).json({ message: 'Invalid phone number or OTP purpose' });
     }
-    return res.status(429).json({ message: 'Too many attempts' });
-  }
+    if (purpose === 'LOGIN' && !/^\d{6}$/.test(String(otp ?? ''))) {
+      return res.status(400).json({ message: 'Enter the 6-digit code sent to your phone' });
+    }
+    const key = `${phone}:${purpose}`;
 
-  // Always checked against the code that was issued: a fixed demo code is never a bypass.
-  const match = Boolean(rec) && (await bcrypt.compare(String(otp || ''), rec.codeHash));
-  if (!match) {
-    if (rec) {
-      rec.attempts += 1;
-      if (isMongoActive && typeof rec.save === 'function') {
-        await rec.save().catch(() => null);
+    const isMongoActive = Boolean(mongoose.connection && mongoose.connection.readyState === 1);
+    const rec = isMongoActive
+      ? await Otp.findOne({ phone, purpose }).catch(() => null)
+      : inMemoryOtpStore.get(key);
+
+    if (!rec || new Date(rec.expiresAt).getTime() <= Date.now()) {
+      return res.status(400).json({ message: 'OTP expired or not requested' });
+    }
+
+    if (rec.attempts >= 5) {
+      inMemoryOtpStore.delete(key);
+      if (isMongoActive && typeof rec.deleteOne === 'function') {
+        await rec.deleteOne().catch(() => null);
       }
-      inMemoryOtpStore.set(key, rec);
+      return res.status(429).json({ message: 'Too many attempts' });
     }
-    return res.status(400).json({ message: 'Wrong OTP' });
-  }
 
-  // OTP verified successfully: purge for one-time use
-  inMemoryOtpStore.delete(key);
-  if (isMongoActive && rec && typeof rec.deleteOne === 'function') {
-    await rec.deleteOne().catch(() => null);
-  }
+    // Always checked against the code that was issued: a fixed demo code is never a bypass.
+    const match = await bcrypt.compare(String(otp || ''), rec.codeHash);
+    if (!match) {
+      if (isMongoActive) {
+        await Otp.updateOne({ _id: rec._id, codeHash: rec.codeHash }, { $inc: { attempts: 1 } }).catch(() => null);
+      } else if (inMemoryOtpStore.get(key) === rec) {
+        rec.attempts += 1;
+      }
+      return res.status(400).json({ message: 'Wrong OTP' });
+    }
 
-  const secret = getJwtSecret();
-  const phoneToken = jwt.sign({ phone, purpose }, secret, { expiresIn: '10m' });
+    // Consume only the challenge we compared, including concurrent submissions.
+    if (isMongoActive) {
+      const consumed = await Otp.deleteOne({ _id: rec._id, codeHash: rec.codeHash, attempts: { $lt: 5 }, expiresAt: { $gt: new Date() } }).catch(() => null);
+      if (consumed?.deletedCount !== 1) return res.status(400).json({ message: 'OTP expired or not requested' });
+    } else if (inMemoryOtpStore.get(key) !== rec || rec.attempts >= 5 || rec.expiresAt <= new Date()) {
+      return res.status(400).json({ message: 'OTP expired or not requested' });
+    }
+    inMemoryOtpStore.delete(key);
 
-  // For LOGIN flow: also resolve full authenticated patient session
-  let loginData: any = undefined;
-  if (purpose === 'LOGIN') {
-    try {
-      loginData = await PatientOtpService.verifyOtp({
-        phone,
-        otp,
-        purpose: 'LOGIN',
-        deviceName: deviceName || 'Patient Portal (OTP)',
-        deviceId,
-        ip: req.ip || '127.0.0.1',
-      });
-    } catch {}
-  }
+    const secret = getJwtSecret();
+    const phoneToken = jwt.sign({ phone, purpose }, secret, { expiresIn: '10m' });
 
-  return res.json({
-    phoneToken,
-    demoVerified: String(otp || '').trim() === DEMO_OTP_CODE,
-    ...(loginData ? { user: loginData.user, ...loginData } : {}),
-  });
-});
-
-/**
- * POST /api/otp/login & /api/v1/otp/login
- * One-step OTP login for registered patients. The code must have been issued by /send
- * (purpose LOGIN); there is no default code and no unverified demo session.
- */
-otpRouter.post('/login', limiter, async (req: Request, res: Response) => {
-  const { phone, otp, deviceName, deviceId } = req.body || {};
-  if (!phone || !validPhone(phone)) {
-    return res.status(400).json({ message: 'Invalid phone number' });
-  }
-  if (!/^\d{6}$/.test(String(otp || '').trim())) {
-    return res.status(400).json({ message: 'Enter the 6-digit code sent to your phone' });
-  }
-
-  try {
-    const result = await PatientOtpService.verifyOtp({
-      phone,
-      otp: String(otp).trim(),
-      purpose: 'LOGIN',
-      deviceName: deviceName || 'Web Browser / Mobile App',
-      deviceId,
-      ip: req.ip || '127.0.0.1',
-    });
+    // For LOGIN flow: also resolve full authenticated patient session
+    let loginData: any = undefined;
+    if (purpose === 'LOGIN') {
+      try {
+        loginData = await PatientOtpService.createSessionForVerifiedPhone({
+          cleanPhone: phone,
+          purpose: 'LOGIN',
+          deviceName: deviceName || 'Patient Portal (OTP)',
+          deviceId,
+          ip: req.ip || '127.0.0.1',
+        });
+      } catch {
+        return res.status(400).json({ message: 'Unable to sign in. Please request a new code.' });
+      }
+      if (loginOnly) return res.json({ message: 'Login successful via OTP', ...loginData });
+    }
 
     return res.json({
-      message: 'Login successful via OTP',
-      ...result,
+      phoneToken,
+      demoVerified: String(otp || '').trim() === DEMO_OTP_CODE,
+      ...(loginData ? { user: loginData.user, ...loginData } : {}),
     });
-  } catch (err: any) {
-    return res.status(400).json({ message: err.message || 'OTP Login failed' });
-  }
-});
-
-export default otpRouter;
+  };
+}

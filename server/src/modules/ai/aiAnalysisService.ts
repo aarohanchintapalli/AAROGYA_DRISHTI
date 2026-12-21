@@ -44,7 +44,7 @@ export class AiProviderUnavailableError extends Error {
 
 export class InvalidScreeningImageError extends Error {
   readonly statusCode = 422;
-  readonly code = 'IMAGE_QUALITY_REJECTED';
+  constructor(message: string, readonly code = 'IMAGE_QUALITY_REJECTED') { super(message); }
 }
 
 interface ScreeningImage {
@@ -78,6 +78,13 @@ async function callModelService(path: string, image: ScreeningImage, unavailable
     });
     data = response.data;
   } catch (error) {
+    if (axios.isAxiosError(error) && [400, 413, 422].includes(error.response?.status ?? 0)) {
+      const detail = error.response?.data?.detail;
+      if (detail?.code === 'MOUTH_PHOTO_REQUIRED') {
+        throw new InvalidScreeningImageError('Please take a clear close-up inside the mouth showing teeth, gums, tongue or inner cheek.', detail.code);
+      }
+      throw new InvalidScreeningImageError(detail?.message || 'Please choose a clear JPEG or PNG photo up to 8 MB.');
+    }
     logger.error({ path, err: axios.isAxiosError(error) ? error.message : 'Invalid model response' }, 'Trained screening model service is unavailable');
     throw new AiProviderUnavailableError(unavailableMessage);
   }
@@ -87,7 +94,15 @@ async function callModelService(path: string, image: ScreeningImage, unavailable
   if (data?.image_quality?.ok === false) {
     throw new InvalidScreeningImageError(data.image_quality.reason || 'The image is not clear enough. Please capture it again.');
   }
+  if (data?.mouth_verified !== true) {
+    throw new AiProviderUnavailableError('Mouth photo verification is unavailable. Please try again later.');
+  }
   return data;
+}
+
+/** Run before any optional external provider or text-only fallback sees a photo request. */
+export async function verifyMouthPhoto(image: ScreeningImage): Promise<void> {
+  await callModelService('/validate-mouth', image, 'Mouth photo verification is unavailable. Please try again later.');
 }
 
 /** Module A: trained mouth-lining model (normal, benign_inflammatory, opmd, suspected_malignant). */
@@ -127,6 +142,9 @@ export async function runDentalModel(image: ScreeningImage): Promise<DentalModel
 /** Both trained models on one photo. A model that fails is left out; `oralError` says why the oral model has no result. */
 export async function runTrainedModels(image: ScreeningImage): Promise<{ oralModel?: OralModelResult; dentalModel?: DentalModelResult; oralError?: unknown }> {
   const [oral, dental] = await Promise.allSettled([runOralModel(image), runDentalModel(image)]);
+  for (const outcome of [oral, dental]) {
+    if (outcome.status === 'rejected' && outcome.reason instanceof InvalidScreeningImageError) throw outcome.reason;
+  }
   return {
     ...(oral.status === 'fulfilled' ? { oralModel: oral.value } : { oralError: oral.reason }),
     ...(dental.status === 'fulfilled' ? { dentalModel: dental.value } : {}),
@@ -157,6 +175,7 @@ export async function analyzeOralScreeningImage(input: ScreeningImage & {
     }
   };
 
+  if (isAnyAiProviderConfigured()) await verifyMouthPhoto(input);
   const [geminiAnalysis, { oralModel, dentalModel, oralError }] = await Promise.all([describePhoto(), runTrainedModels(input)]);
   const trained = { ...(oralModel ? { oralModel } : {}), ...(dentalModel ? { dentalModel } : {}) };
 
@@ -165,8 +184,7 @@ export async function analyzeOralScreeningImage(input: ScreeningImage & {
     return { ...oralModel, ...trained };
   }
 
-  const imageQuality = oralModel?.imageQuality
-    ?? (oralError instanceof InvalidScreeningImageError ? { ok: false, reason: oralError.message } : undefined);
+  const imageQuality = oralModel?.imageQuality;
   return {
     label: geminiAnalysis.riskTier,
     confidence: geminiAnalysis.confidenceScore,

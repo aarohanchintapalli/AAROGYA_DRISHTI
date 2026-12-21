@@ -1,0 +1,40 @@
+plugins { id 'com.android.application' version '8.10.1' }
+layout.buildDirectory.set(layout.projectDirectory.dir("build/render132"))
+android {
+    namespace 'org.itda.drishtilocal'
+    compileSdk 35
+    defaultConfig {
+        applicationId "org.itda.drishtilocal"
+        minSdk 28
+        targetSdk 35
+        versionCode 7
+        versionName '1.3.2'
+        ndk { abiFilters 'arm64-v8a','x86_64','armeabi-v7a' }
+    }
+    androidResources { noCompress += ['onnx','wasm'] }
+    buildTypes { release { signingConfig signingConfigs.debug; minifyEnabled false } }
+    sourceSets.main.assets.srcDir layout.buildDirectory.dir("offlineAssets")
+}
+dependencies {
+    implementation 'androidx.core:core:1.15.0'
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.22.0'
+}
+tasks.register('packOffline', Sync) {
+    into layout.buildDirectory.dir("offlineAssets")
+    from('../../client/dist') {
+        exclude 'wasm/**','**/*.wasm','sw.js','**/*map','assets/nurse/aarogyalogo.png'
+    }
+    from('src/main/res/drawable-nodpi/drishti_mark.png') { into 'assets/nurse'; rename { 'aarogyalogo.png' } }
+    from('../../client/local-model') { include 'example*.jpg' }
+    from('../../ai_service/config') { include 'dental_thresholds.json' }
+    from('../../client/src/services') { include 'scoreReference.json' }
+    from('local-data') { include 'patterns.json','villages.json' }
+    doLast {
+        def index = new File(destinationDir, 'index.html')
+        index.text = index.getText('UTF-8').replaceAll(/(?s)<link[^>]*https:\/\/fonts[^>]*>/, '')
+        for (def name : ['index.html','example.jpg','example-b.jpg','example-c.jpg','villages.json','patterns.json','models/mouth-clip-v1.onnx','models/dental_model.onnx','models/oral_model.onnx']) {
+            if (!new File(destinationDir,name).exists()) throw new GradleException("Missing local asset " + name)
+        }
+    }
+}
+preBuild.dependsOn packOffline

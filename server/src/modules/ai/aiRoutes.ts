@@ -16,7 +16,7 @@ import {
 import { calculateRiskScore, IRiskQuestionnaireAnswers } from './riskScore.js';
 import { logger } from '../../config/logger.js';
 import { Consent } from '../consent/consentModel.js';
-import { analyzeOralScreeningImage, AiProviderUnavailableError, cloudModelVersion, InvalidScreeningImageError, runDentalModel, runTrainedModels, toScreeningModules } from './aiAnalysisService.js';
+import { analyzeOralScreeningImage, AiProviderUnavailableError, cloudModelVersion, InvalidScreeningImageError, runDentalModel, runTrainedModels, toScreeningModules, verifyMouthPhoto } from './aiAnalysisService.js';
 import { getModelCard } from './modelEvaluation.js';
 import { buildPatientScreeningSummary, SummaryLanguage, summaryLanguage } from './patientScreeningSummary.js';
 import { localizeSummary } from './screeningTranslation.js';
@@ -143,6 +143,10 @@ async function validatePatientScreeningAccess(
   // Staff screening someone else still require consent captured beforehand.
   const selfAgreed = req.body?.consentGiven === true || req.body?.consentGiven === 'true';
   if (!activeConsent && actor.role === 'patient' && actor.patientId === patientId && selfAgreed) {
+    // A rejected upload must not grant lasting consent to screen this patient.
+    if (req.file) {
+      await verifyMouthPhoto({ buffer: req.file.buffer, filename: req.file.originalname, mimeType: req.file.mimetype });
+    }
     activeConsent = await Consent.create({
       consentId: `cns_self_${uuidv4()}`,
       patientId,
@@ -790,6 +794,7 @@ aiRouter.post('/screenings/:screeningId/reanalyze', requireAuth, requireScreenin
     for await (const chunk of stream as AsyncIterable<Buffer | string>) chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
 
     const image = { buffer: Buffer.concat(chunks), filename: (fileRecord as any).originalFilename || 'screening.jpg', mimeType: (fileRecord as any).mimeType || 'image/jpeg' };
+    await verifyMouthPhoto(image);
     let gemini;
     let trained;
     try {

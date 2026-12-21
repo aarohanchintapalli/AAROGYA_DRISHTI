@@ -1,0 +1,42 @@
+.device{position:fixed;inset:0;overflow:auto;color-scheme:light;background:#f3f8f7;color:#113846;font:16px/1.5 system-ui,sans-serif;--adp-primary:#046b63;--adp-text-2:#355668;--adp-surface-2:#f1faf7;--adp-border:#d0e8e3;--adp-bg:#f5faf9;z-index:1000}
+.device *{box-sizing:border-box}
+.device .sim{position:sticky;top:0;z-index:4;background:#143649;color:white;text-align:center;font:600 10px/1.5 system-ui;padding:7px 12px;letter-spacing:.04em}
+.device-inner{max-width:620px;margin:auto;padding:16px 18px 34px}
+.device-top,.device .tabs,.device .picks,.device .examples{display:flex;align-items:center;gap:9px}
+.device-top img{width:43px;height:43px;border-radius:12px;object-fit:contain}
+.device-top strong{font-size:18px;letter-spacing:-.03em}
+.device button,.device label,.device select,.device input[type=search]{border:none;border-radius:12px;font:600 15px/1.3 system-ui;cursor:pointer;color:#124557;background:white;padding:12px 8px;min-height:44px}
+.device select{margin-left:auto;max-width:32%;border:1px solid #cfdfdf;font-size:14px}
+.device .tabs{background:#e2edec;border-radius:14px;padding:4px;margin:16px 0 24px;gap:2px}
+.device .tabs button{background:transparent;flex:1;padding:10px 2px;color:#426174}
+.device .tabs button[aria-pressed=true]{color:#00665e;background:white;box-shadow:0 2px 4px #13394216}
+.device .offline{background:#d8f3e9;color:#006256;padding:5px 10px;font-size:12px;font-weight:700;border-radius:16px}
+.device h1{font:700 clamp(25px,7vw,34px)/1.15 system-ui;letter-spacing:-.04em;margin:14px 0 8px;color:#10394a}
+.device p{font:400 15px/1.5 system-ui;color:#466472;margin:6px 0 14px}
+.device .photo-box{border:1px solid #d5e4e4;box-shadow:0 3px 14px #11384608;background:white;padding:15px;border-radius:20px;position:relative;margin:16px 0}
+.device .preview{background:#e9f2f2;border-radius:14px;display:block;width:100%;height:190px;object-fit:contain;margin-bottom:12px}
+.device .clear{position:absolute;right:20px;top:20px;background:#10394aea;color:white;font-size:13px}
+.device .picks{align-items:stretch;margin-bottom:20px}
+.device .picks label{position:relative;flex:1;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:9px;background:#e7f6f3;border:1px solid #c1e1da;color:#096c63;padding:17px 4px;text-align:center}
+.device .picks label:first-child{color:white;background:#076e67;border-color:#076e67}
+.device .picks input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+.device .examples button{padding:2px;flex:1;min-width:0;background:#edf3f3;border:2px solid transparent;margin-top:8px}
+.device .examples button[aria-pressed=true]{border-color:#007870}
+.device .examples img{width:100%;aspect-ratio:1;object-fit:cover;display:block;border-radius:8px}
+.device .examples button:last-child img{object-fit:contain}
+.device button.run{margin-top:16px;background:#006c65;color:white;padding:15px;width:100%;font-size:16px}
+.device button:disabled{opacity:.52}
+.device small{color:#496877;font-size:13px}
+.device .output{scroll-margin-top:54px}
+.device .retake{padding:16px;background:#fff1e5;color:#8b370a;border-radius:12px;margin-bottom:16px}
+.device input[type=search]{width:100%;font-size:16px;padding:15px;border:1px solid #d5e4e4}
+.device .village{display:grid;grid-template-columns:1fr auto;gap:3px 12px;border-bottom:1px solid #e1e9e9;padding:12px 0}
+.device .village small{grid-column:1/-1}
+.device .village span{font-variant-numeric:tabular-nums;color:#007569}
+.device .photo-report h3{color:#076e67;font-size:18px}
+
+.device .photo-report h3,.device .photo-report h4{font-family:system-ui,sans-serif}
+.device .reset{min-height:40px;padding:6px 12px;background:#e1f2ef;color:#076e67}
+.device .device-build{margin-top:16px;color:#496877;font-size:12px;text-align:center}
+.device .picks label:focus-within,.device button:focus-visible{outline:3px solid #da912b}
+.device .cloud-demo{margin:12px 0;display:grid;gap:10px;overflow-wrap:anywhere}.device .cloud-demo p{margin:0;font-size:14px}.device .cloud-demo .reset{min-height:44px}

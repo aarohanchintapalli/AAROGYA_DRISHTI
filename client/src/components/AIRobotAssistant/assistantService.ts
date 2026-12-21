@@ -1,4 +1,5 @@
-import { LanguageCode } from '../../i18n';
+import { androidDevice } from '../../services/deviceInference';
+import { LanguageCode, translations } from '../../i18n';
 import {
   AssistantAnswer,
   generateLocalAssistantResponse,
@@ -99,15 +100,27 @@ export async function askAssistant(
     mimeType = 'image/jpeg',
   } = options;
 
+  if (androidDevice && image) {
+    try {
+      const raw = image.startsWith('data:') ? image : 'data:' + mimeType + ';base64,' + image;
+      if (!/^data:image\/(jpeg|png);base64,/i.test(raw) || raw.length>11200000) throw new Error('Invalid image');
+      const { checkUploadPhoto } = await import('../../services/aiEngineService');
+      await checkUploadPhoto(await (await fetch(raw)).blob());
+    } catch {
+      const message = translations[language]?.portal?.screening?.mouthRequired || translations.en.portal.screening.mouthRequired;
+      return { answerText: message, speechText: message, language, topic: 'photo_error', animation: 'error', suggestedActions: [] };
+    }
+  }
+
   // Recent 6 turns history to preserve context without excessive payload
   const recentHistory = conversationHistory.slice(-6).map((item) => ({
     role: item.sender === 'user' ? 'user' : 'assistant',
     text: item.text,
   }));
 
-  // Request timeout of 25 seconds as specified
+  // Allow a sleeping Render service to wake before showing the retry action.
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 25000);
+  const timeoutId = setTimeout(() => controller.abort(), androidDevice && !image ? 20000 : 75000);
 
   try {
     const headers: Record<string, string> = {
@@ -117,10 +130,24 @@ export async function askAssistant(
       headers['Authorization'] = `Bearer ${authToken}`;
     }
 
+    // The public text endpoint accepts forms. Keep authenticated and image payloads as JSON.
+    const guestText = androidDevice && !authToken && !image;
+    const form = new URLSearchParams();
+    if (guestText) {
+      delete headers['Content-Type'];
+      form.set('message', query);
+      form.set('language', language);
+      form.set('languageMode', languageMode);
+      form.set('context[activeTab]', activeTab);
+      recentHistory.forEach((turn, index) => {
+        form.set('conversationHistory[' + index + '][role]', turn.role);
+        form.set('conversationHistory[' + index + '][text]', turn.text);
+      });
+    }
     const res = await fetch('/api/v1/assistant/query', {
       method: 'POST',
       headers,
-      body: JSON.stringify({
+      body: guestText ? form : JSON.stringify({
         message: query,
         query,
         language,
@@ -136,6 +163,14 @@ export async function askAssistant(
 
     clearTimeout(timeoutId);
 
+    if (image && !res.ok) {
+      const payload = await res.json().catch(() => null);
+      const copy = translations[language]?.portal?.screening ?? translations.en.portal.screening;
+      const message = payload?.error?.code === 'MOUTH_PHOTO_REQUIRED'
+        ? copy.mouthRequired || translations.en.portal.screening.mouthRequired
+        : payload?.error?.message || copy.checkUnavailable || translations.en.portal.screening.checkUnavailable;
+      return { answerText: message, speechText: message, language, topic: 'photo_error', animation: 'error', suggestedActions: [] };
+    }
     if (res.ok) {
       const payload = await res.json();
       if (payload.success && payload.data) {
@@ -183,18 +218,18 @@ export async function askAssistant(
     }
   } catch (err: any) {
     clearTimeout(timeoutId);
-    if (err.name === 'AbortError') {
+    if (err.name === 'AbortError' && !(androidDevice && !image)) {
       const timeoutMessages: Record<string, { written: string; spoken: string }> = {
         te: {
-          written: 'సమాధానం ఇవ్వడంలో ఆలస్యం అయింది (25 సెకన్లు). దయచేసి నెట్‌వర్క్ తనిఖీ చేసి మరలా అడగండి.',
+          written: 'సమాధానం ఇవ్వడంలో ఆలస్యం అయింది (75 సెకన్లు). దయచేసి నెట్‌వర్క్ తనిఖీ చేసి మరలా అడగండి.',
           spoken: 'సమాధానం ఇవ్వడంలో ఆలస్యం అయింది. దయచేసి మరొకసారి ప్రయత్నించండి.',
         },
         hi: {
-          written: 'सर्वर से उत्तर मिलने में समय लगा (25 सेकंड)। कृपया नेटवर्क जांचें और पुनः प्रयास करें।',
+          written: 'सर्वर से उत्तर मिलने में समय लगा (75 सेकंड)। कृपया नेटवर्क जांचें और पुनः प्रयास करें।',
           spoken: 'उत्तर मिलने में समय लग रहा है। कृपया पुनः प्रयास करें।',
         },
         en: {
-          written: 'The response timed out after 25 seconds. Please check your network and try asking again.',
+          written: 'The response timed out after 75 seconds. Please check your network and try asking again.',
           spoken: 'The response timed out. Please try asking your question again.',
         },
       };
@@ -211,10 +246,16 @@ export async function askAssistant(
     // Network offline - seamlessly use local multilingual engine
   }
 
+  if (image) {
+    const message = translations[language]?.portal?.screening?.checkUnavailable || translations.en.portal.screening.checkUnavailable;
+    return { answerText: message, speechText: message, language, topic: 'photo_error', animation: 'error', suggestedActions: [] };
+  }
+
   // Resilient fallback to local comprehensive knowledge base
   const localRes = generateLocalAssistantResponse(query, language, activeTab);
   return {
     ...localRes,
+    answerText: androidDevice ? (language === 'te' ? 'ఆఫ్‌లైన్ సహాయం' : language === 'hi' ? 'ऑफ़लाइन सहायता' : 'Offline help') + '\n\n' + localRes.answerText : localRes.answerText,
     speechText: cleanSpeechText(localRes.speechText || localRes.answerText),
   };
 }

@@ -52,7 +52,7 @@ export const AssistantChatPanel: React.FC<Props> = ({ messages, robotState, curr
               <DIcon.camera size={20} />
             </button>
           )}
-          <button
+          {window.speechSynthesis && <button
             type="button"
             className={`dd-icon-btn${isMuted ? ' is-muted' : ''}`}
             onClick={onToggleMute}
@@ -60,7 +60,7 @@ export const AssistantChatPanel: React.FC<Props> = ({ messages, robotState, curr
             title={isMuted ? t('drishti.soundOn') : t('drishti.soundOff')}
           >
             {isMuted ? <DIcon.volumeOff size={20} /> : <DIcon.volume size={20} />}
-          </button>
+          </button>}
           <button type="button" className="dd-icon-btn is-close" onClick={onClose} aria-label={t('drishti.closeAssistant')} title={t('drishti.closeAssistant')}>
             <DIcon.x size={20} />
           </button>
@@ -69,7 +69,7 @@ export const AssistantChatPanel: React.FC<Props> = ({ messages, robotState, curr
 
       <div className="dd-toolbar">
         <LanguageSelector currentLang={currentLang} mode={langMode} onSelectLang={onSelectLang} onSetAutoMode={onSetAutoMode || (() => {})} />
-        {onToggleWake && (
+        {isVoiceSupported && onToggleWake && (
           <button
             type="button"
             role="switch"
@@ -118,7 +118,7 @@ export const AssistantChatPanel: React.FC<Props> = ({ messages, robotState, curr
         isSpeaking={isSpeaking}
         isVoiceSupported={isVoiceSupported}
         interimTranscript={interimTranscript}
-        placeholder={t('drishti.placeholder')}
+        placeholder={t(isVoiceSupported ? 'drishti.placeholder' : 'drishti.textPlaceholder')}
         lang={currentLang}
         autoDetect={langMode === 'auto'}
       />

@@ -153,17 +153,17 @@ export const AssistantInput: React.FC<AssistantInputProps> = ({
           lang={lang}
         />
 
-        <button
+        {isVoiceSupported && <button
           type="button"
           className={`dd-tool${isListening ? ' is-listening' : ''}${isSpeaking ? ' is-interrupt' : ''}`}
           onClick={onToggleVoice}
-          disabled={!isVoiceSupported || isThinking}
+          disabled={isThinking}
           aria-label={micLabel}
           title={micLabel}
           aria-pressed={isListening}
         >
           {isSpeaking ? <DIcon.bolt size={20} /> : <DIcon.mic size={20} />}
-        </button>
+        </button>}
 
         <button type="submit" className="dd-send" disabled={!canSend} aria-label={t('drishti.send')} title={t('drishti.send')}>
           <DIcon.send size={19} />
@@ -172,7 +172,7 @@ export const AssistantInput: React.FC<AssistantInputProps> = ({
 
       <p className="dd-disclaimer">
         <DIcon.shield size={13} />
-        <span>{isVoiceSupported ? t('drishti.disclaimer') : t('drishti.voiceUnsupported')}</span>
+        <span>{t('drishti.disclaimer')}</span>
       </p>
     </div>
   );
