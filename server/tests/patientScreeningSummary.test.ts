@@ -84,8 +84,8 @@ describe('Trained models and cloud AI shown side by side', () => {
     expect(summary.trainedModels.lesion).toMatchObject({ group: 'patch_to_monitor', confidence: 0.91 });
     expect(summary.trainedModels.dental).toEqual([{ finding: 'caries', flagged: true, probability: 0.8, threshold: 0.5 }]);
     expect(summary.trainedModels.lesion?.referralNeeded).toBe(true);
-    // The combined level is the higher of the two, so the trained model's concern is not hidden.
-    expect(summary.riskLevel).toBe('moderate');
+    // The cloud AI is the main result; the trained model's concern stays in its own secondary view.
+    expect(summary.riskLevel).toBe('low');
   });
 
   it('returns no cloud view when only the trained models ran', () => {

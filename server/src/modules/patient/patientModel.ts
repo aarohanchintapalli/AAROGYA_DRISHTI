@@ -22,6 +22,7 @@ export interface IPatient extends Document {
   mandal: string;
   district: string;
   originalAddressText: string;
+  pincode?: string;
   emergencyContact?: string;
   caregiverDetails?: string;
   maskedAadhaar?: string;
@@ -68,6 +69,7 @@ const PatientSchema = new Schema<IPatient>(
     mandal: { type: String, required: true, index: true },
     district: { type: String, default: 'Alluri Sitharama Raju' },
     originalAddressText: { type: String, required: true },
+    pincode: { type: String, trim: true, match: /^[1-9]\d{5}$/ },
     emergencyContact: { type: String, trim: true },
     caregiverDetails: { type: String, trim: true },
     maskedAadhaar: { type: String, trim: true },

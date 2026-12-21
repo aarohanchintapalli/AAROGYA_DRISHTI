@@ -1,5 +1,5 @@
 import { IdentityDocumentKind, ExtractedIdentityFields } from './identityOcrTypes';
-import { isValidAadhaarNumber } from './aadhaarQr';
+import { ageFromDob, isValidAadhaarNumber } from './aadhaarQr';
 
 function firstLabeledValue(lines: string[], label: RegExp): string | undefined {
   for (let index = 0; index < lines.length; index += 1) {
@@ -38,6 +38,8 @@ function addressDetails(address: string | undefined, text: string) {
 }
 
 const NON_NAME_LINE = /(?:government of india|भारत सरकार|aadhaar|uidai|unique identification|\bvid\b|\ba4\b|\bpage\b|enrolment|enrollment|dob|date of birth|year of birth|gender|male|female|transgender|address|भारत|सरकार|पहचान|आधार|जन्म|लिंग)/i;
+
+const STATE_PATTERN = /\b(Andhra Pradesh|Telangana|Odisha|Chhattisgarh|Karnataka|Tamil Nadu|Kerala|Maharashtra|Madhya Pradesh|Jharkhand|West Bengal|Bihar|Uttar Pradesh)\b/i;
 
 function parseAadhaarOcrText(text: string): ExtractedIdentityFields {
   const lines = text.split(/\r?\n/).map((line) => line.trim()).filter((line) => /\p{L}/u.test(line));
@@ -86,15 +88,22 @@ function parseAadhaarOcrText(text: string): ExtractedIdentityFields {
   const landmark = joined.match(/(?:Landmark|Near|ల్యాండ్‌మార్క్|पास)\s*[:\-–]?\s*([^,\n]+)/i)?.[1]?.trim();
   const yearOfBirth = Number(dob?.match(/\d{4}/)?.[0]);
   const validYear = yearOfBirth >= 1900 && yearOfBirth <= new Date().getFullYear() ? yearOfBirth : undefined;
+  const district = districtIndex >= 0 ? addressParts[districtIndex].replace(/\b(?:dist\.?|district)\b[:\s-]*/i, '').trim() || undefined : undefined;
+  const state = (address || joined).match(STATE_PATTERN)?.[0];
+  const careOf = joined.match(/\b([SDWC])\s*\/\s*O\s*[:\-–]?\s*([^,\n]+)/i);
 
   const fields: ExtractedIdentityFields = {
     fullName: name,
     dob,
     yearOfBirth: validYear,
-    ageEstimated: validYear ? new Date().getFullYear() - validYear : undefined,
+    ageEstimated: ageFromDob(dob, validYear),
     gender,
     genderDisplay,
     address,
+    careOf: careOf ? `${careOf[1].toUpperCase()}/O ${careOf[2].trim()}` : undefined,
+    landmark,
+    district,
+    state,
     village,
     mandal,
     habitation: landmark,

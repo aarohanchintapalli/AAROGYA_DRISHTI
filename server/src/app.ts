@@ -28,6 +28,8 @@ import { referralRouter } from './modules/referral/referralRoutes.js';
 import { teleconsultationRouter } from './modules/teleconsultation/teleconsultationRoutes.js';
 import { consultationRouter } from './modules/consultation/consultationRoutes.js';
 import { consultationSessionRouter } from './modules/consultation/consultationSessionRoutes.js';
+import { adminRecordsRouter } from './modules/worker/adminRecordsRoutes.js';
+import { fieldWorkRouter } from './modules/worker/fieldWorkRoutes.js';
 import { doctorAdminRouter } from './modules/doctorAdmin/doctorAdminRoutes.js';
 import { facilityOpsRouter } from './modules/facility/facilityOpsRoutes.js';
 import { patientRecordsRouter } from './modules/consultation/patientRecordsRoutes.js';
@@ -122,6 +124,8 @@ export function createApp(): Express {
   // Phase 3 Administration Routes
   app.use('/api/v1/hospitals', hospitalRouter);
   app.use('/api/v1/admin/doctors', doctorAdminRouter);
+  app.use('/api/v1/admin/records', adminRecordsRouter);
+  app.use('/api/v1/field', fieldWorkRouter);
   app.use('/api/v1/facility-ops', facilityOpsRouter);
   app.use('/api/v1/invitations', invitationRouter);
   app.use('/api/v1/specialists', specialistRouter);

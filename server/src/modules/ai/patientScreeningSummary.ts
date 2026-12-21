@@ -80,8 +80,14 @@ export function describeTrainedModels(screening: any) {
   };
 }
 
-/** The higher of the cloud AI level and the trained model level, so neither can hide a concern raised by the other. */
+/**
+ * The main risk level. When the cloud vision AI (Gemini or Cloudflare) analysed the photo, its level is the main
+ * result and the trained model is kept aside as a secondary view (project-owner decision: the trained model is not
+ * yet accurate enough to lead). Without a cloud result, the higher of the stored label and the trained model is used.
+ */
 export function riskLevelFor(screening: any): ScreeningRiskLevel {
+  const cloud = describeCloudAnalysis(screening);
+  if (cloud) return cloud.riskLevel;
   const base = baseRiskLevel(screening);
   const trained = LESION_GROUP[String(screening?.moduleA?.label || '')]?.minRisk || 'low';
   return RISK_ORDER[Math.max(RISK_ORDER.indexOf(base), RISK_ORDER.indexOf(trained))];

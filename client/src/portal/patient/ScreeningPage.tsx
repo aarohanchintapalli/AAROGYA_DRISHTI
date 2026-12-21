@@ -98,8 +98,8 @@ export const ModelComparison: React.FC<{ t: Translate; screening: ComparableScre
   const providerName = cloud ? (PROVIDER_NAME[cloud.provider] || cloud.provider) : 'Gemini';
   const referral = lesion ? (lesion.referralNeeded ?? (lesion.group === 'patch_to_monitor' || lesion.group === 'high_concern')) : null;
   const versions = [lesion?.modelVersion, trained?.dentalModelVersion].filter(Boolean).join(' · ');
-  return (
-    <section className={`adp-compare${compact ? ' adp-compare-compact' : ''}`} aria-label={t('result.compareTitle')}>
+  const [showModel, setShowModel] = useState(false);
+  const trainedPanel = (
       <div className="adp-compare-col" data-source="trained">
         <header>
           <Icon.scan size={18} />
@@ -146,6 +146,8 @@ export const ModelComparison: React.FC<{ t: Translate; screening: ComparableScre
           </>
         ) : <p className="adp-muted">{t('result.compareTrainedNone')}</p>}
       </div>
+  );
+  const cloudPanel = (
       <div className="adp-compare-col" data-source="cloud">
         <header>
           <Icon.stethoscope size={18} />
@@ -175,7 +177,32 @@ export const ModelComparison: React.FC<{ t: Translate; screening: ComparableScre
           </div>
         )}
       </div>
-      {!compact && <p className="adp-muted adp-compare-note">{t('result.compareNote')}</p>}
+  );
+  // Without a cloud result (offline or no key) the trained model is the only result, so it is shown directly.
+  if (!cloud) {
+    return (
+      <section className={`adp-compare${compact ? ' adp-compare-compact' : ''}`} aria-label={t('result.compareTitle')}>
+        {trainedPanel}
+        {!compact && <p className="adp-muted adp-compare-note">{t('result.cloudMissingNote')}</p>}
+      </section>
+    );
+  }
+  return (
+    <section className={`adp-compare adp-compare-main${compact ? ' adp-compare-compact' : ''}`} aria-label={t('result.compareTitle')}>
+      {cloudPanel}
+      {(lesion || dental.length > 0) && (
+        <button type="button" className="adp-btn adp-btn-outline adp-model-toggle" aria-expanded={showModel} onClick={() => setShowModel((v) => !v)}>
+          <Icon.scan size={18} />
+          {showModel ? t('result.hideModel') : t('result.showModel')}
+          {!showModel && referral && <span className="adp-model-flag">{t('result.modelFlagged')}</span>}
+        </button>
+      )}
+      {showModel && (
+        <>
+          {trainedPanel}
+          <p className="adp-muted adp-compare-note">{t('result.modelSecondaryNote')}</p>
+        </>
+      )}
     </section>
   );
 };
@@ -257,7 +284,7 @@ export const ScreeningResultView: React.FC<{ t: Translate; lang: LanguageCode; s
       {summary.imageQuality && !summary.imageQuality.ok && <Notice tone="warn">{t('result.imageQuality')}{summary.imageQuality.reason ? `: ${summary.imageQuality.reason}` : ''}</Notice>}
 
       {/* Trained models and Gemini, side by side */}
-      <Card title={t('result.compareTitle')} icon="scan">
+      <Card title={t('result.mainAiTitle')} icon="stethoscope">
         <ModelComparison t={t} screening={summary} />
         {summary.imageObservation && <p className="adp-muted" style={{ marginTop: 10 }}>{summary.imageObservation}</p>}
       </Card>

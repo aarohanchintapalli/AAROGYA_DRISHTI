@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { LanguageCode } from '../../i18n';
-import { extractIdentityFromImages } from '../../services/localIdentityOcr';
+import { extractIdentityFromImages, prepareIdentityOcr } from '../../services/localIdentityOcr';
+import { CardCamera } from '../CardCamera';
 import { isValidAadhaarNumber } from '../../services/aadhaarQr';
 import { Icon } from '../icons';
 import { makeT, newMutationId, Translate } from '../lib';
@@ -11,78 +12,6 @@ type Step = 'method' | 'card' | 'abha' | 'mobile' | 'details' | 'done';
 interface Mandal { mandalId: string; name: string; nameTe: string; nameHi: string; villages: Array<{ name: string; nameTe: string }> }
 
 const digitsOnly = (value: string, max: number) => value.replace(/\D/g, '').slice(0, max);
-
-/* ---------- Live camera for one side of the card (image stays in browser memory) ---------- */
-const CardCamera: React.FC<{ t: Translate; label: string; image: string; onImage: (dataUrl: string) => void }> = ({ t, label, image, onImage }) => {
-  const video = useRef<HTMLVideoElement>(null);
-  const stream = useRef<MediaStream | null>(null);
-  const [open, setOpen] = useState(false);
-  const [error, setError] = useState('');
-
-  const stop = () => { stream.current?.getTracks().forEach((track) => track.stop()); stream.current = null; setOpen(false); };
-  useEffect(() => () => stop(), []);
-  useEffect(() => {
-    const onStop = () => stop();
-    window.addEventListener('aarogya:stop-camera', onStop);
-    return () => window.removeEventListener('aarogya:stop-camera', onStop);
-  }, []);
-
-  const start = async () => {
-    setError('');
-    try {
-      if (!navigator.mediaDevices?.getUserMedia) throw new Error('no camera');
-      const media = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
-      stream.current = media; setOpen(true);
-      requestAnimationFrame(() => { if (video.current) { video.current.srcObject = media; void video.current.play(); } });
-    } catch { setError(t('public.reg.cameraError')); stop(); }
-  };
-  const capture = () => {
-    const el = video.current;
-    if (!el || !el.videoWidth) return;
-    const canvas = document.createElement('canvas');
-    canvas.width = el.videoWidth; canvas.height = el.videoHeight;
-    canvas.getContext('2d')?.drawImage(el, 0, 0);
-    onImage(canvas.toDataURL('image/jpeg', 0.92));
-    stop();
-  };
-  const fromFile = (file?: File) => {
-    if (!file || !file.type.startsWith('image/')) return;
-    const reader = new FileReader();
-    reader.onload = () => onImage(String(reader.result));
-    reader.readAsDataURL(file);
-  };
-
-  return (
-    <div className="adp-card-slot">
-      <h3>{label}</h3>
-      {open ? (
-        <div className="adp-camera">
-          <video ref={video} playsInline muted />
-          <div className="adp-camera-frame" aria-hidden="true" />
-          <p>{t('public.reg.cameraHelp')}</p>
-          <div className="adp-camera-actions">
-            <button type="button" className="adp-btn adp-btn-ghost" onClick={stop}>{t('common.cancel')}</button>
-            <button type="button" className="adp-btn adp-btn-primary adp-btn-xl adp-shutter" onClick={capture}><Icon.camera size={24} />{t('public.reg.capture')}</button>
-          </div>
-        </div>
-      ) : image ? (
-        <div className="adp-card-preview">
-          <img src={image} alt={label} />
-          <button type="button" className="adp-btn adp-btn-ghost" onClick={() => onImage('')}><Icon.repeat size={18} />{t('public.reg.retake')}</button>
-        </div>
-      ) : (
-        <div className="adp-card-empty">
-          <button type="button" className="adp-btn adp-btn-primary adp-btn-xl" onClick={() => void start()}><Icon.camera size={24} />{t('public.reg.useCamera')}</button>
-          <label className="adp-btn adp-btn-outline">
-            <Icon.file size={18} />{t('public.reg.upload')}
-            <input type="file" accept="image/*" hidden onChange={(e) => fromFile(e.target.files?.[0])} />
-          </label>
-        </div>
-      )}
-      {error && <p className="adp-notice adp-notice-warn">{error}</p>}
-    </div>
-  );
-};
 
 /* ---------- Mobile verification (OTP) ---------- */
 const MobileVerify: React.FC<{ t: Translate; phoneToken: string; onVerified: (token: string, phone: string) => void; optional?: boolean }> = ({ t, phoneToken, onVerified, optional }) => {
@@ -146,6 +75,7 @@ export const PatientRegisterPage: React.FC<{ lang: LanguageCode; onChangeLang: (
   useEffect(() => { publicApi<{ mandals: Mandal[] }>('/api/v1/patient/easy/places').then((d) => setPlaces(d.mandals)).catch(() => undefined); }, []);
   // Invariant 5: card images and Aadhaar digits live only in memory and are cleared on exit.
   useEffect(() => () => { setFront(''); setBack(''); setAadhaar(''); }, []);
+  useEffect(() => { if (step === 'card') prepareIdentityOcr(); }, [step]);
 
   const aadhaarDigits = aadhaar.replace(/\D/g, '');
   const aadhaarOk = aadhaarDigits.length === 12 && isValidAadhaarNumber(aadhaarDigits);

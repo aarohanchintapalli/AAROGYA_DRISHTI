@@ -104,7 +104,7 @@ describe('Trained models alongside cloud AI', () => {
     return { data } as any;
   });
 
-  it('runs both trained models even when cloud AI answers, and a low cloud AI level cannot hide their concern', async () => {
+  it('runs both trained models even when cloud AI answers, and keeps the cloud AI as the main result', async () => {
     vi.stubEnv('GEMINI_API_KEY', 'g');
     stubProviders({ gemini: () => geminiReply(JSON.stringify(visionJson)) });
     const post = stubModels(oral, dental);
@@ -115,11 +115,12 @@ describe('Trained models alongside cloud AI', () => {
     expect(analysis.geminiAnalysis?.riskTier).toBe('low_risk_support');
     expect(analysis.oralModel?.label).toBe('suspected_malignant');
     expect(analysis.dentalModel?.findings).toHaveLength(2);
-    expect(analysis.referToSpecialist).toBe(true);
+    expect(analysis.referToSpecialist).toBe(false);
+    expect(analysis.oralModel?.referToSpecialist).toBe(true);
 
     const summary = buildPatientScreeningSummary({ screeningId: 'S', label: analysis.label, confidence: analysis.confidence, geminiAnalysis: analysis.geminiAnalysis, ...toScreeningModules(analysis, 'file_1') });
-    expect(summary.riskLevel).toBe('high');
-    expect(summary.trainedModels).toMatchObject({ lesion: { group: 'high_concern', confidence: 0.91 }, dental: [{ finding: 'caries', flagged: true }, { finding: 'gingivitis', flagged: false }] });
+    expect(summary.riskLevel).toBe('low');
+    expect(summary.trainedModels).toMatchObject({ lesion: { group: 'high_concern', confidence: 0.91, referralNeeded: true }, dental: [{ finding: 'caries', flagged: true }, { finding: 'gingivitis', flagged: false }] });
     expect(JSON.stringify(summary)).not.toMatch(/malignant|opmd/i);
   });
 

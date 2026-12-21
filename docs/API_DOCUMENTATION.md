@@ -195,7 +195,7 @@ The 252 deduplicated endpoints are structured across 24 core service modules:
 - `GET /api/v1/reference/census-summary` — Aggregated population metrics with cell suppression (<5).
 
 ### Module 10: Patient Intake, Demographics & Deduplication
-- `POST /api/v1/patients` — Register new patient (records verbatim address landmarks, flags duplicates).
+- `POST /api/v1/patients` — Register new patient (records verbatim address landmarks, flags duplicates). Optional `pincode` (6 digits, `^[1-9]\d{5}$`) is stored as its own field; the sync create path accepts it too.
 - `PATCH /api/v1/patients/:id/verify` — Mark a self-registered patient account `VERIFIED` after in-person confirmation; only assigned ASHA/ANM workers or a Medical Officer with hospital scope may verify.
 - `GET /api/v1/patients` — Search and list patients (scoped to worker's assigned villages).
 - `GET /api/v1/patients/:patientId` — Retrieve patient profile and screening timeline.
@@ -652,3 +652,20 @@ All routes: `requireAuth` + `hospital:manage`; role `system_admin` (any facility
 `GET /api/v1/patient-records/:patientId` permits authenticated, active, verified doctors with an assigned facility and `patient:read` to read records for an exact existing patient ID across facilities. No appointment is required for reading. Unknown IDs return 404. `access.reason` can be `verified_doctor_lookup`; `access.canPrescribe` reflects the existing facility/appointment relationship and does not authorize prescription creation. Existing mutation routes retain their own checks.
 
 `GET /api/v1/patient-records/:patientId/files/:fileId` applies the same doctor checks and requires the file to belong to that exact patient and not be deleted. Record and file reads are audited and sent with `Cache-Control: private, no-store`. There is no public file URL or unrestricted patient-list endpoint. This is the project-owner's explicit exception to facility scoping dated 2026-11-13.
+
+### ASHA field portal, admin records & exports (2026-12-21)
+**Field workspace** — `GET /api/v1/field/me` (`requireAuth` + `patient:read`; roles `asha`, `asha_worker`, `anm` only, others 403). Returns the worker, own stats (`patientsRegistered`, `screeningsTotal`, `screeningsToday`, `needsFollowUp`, `pendingReview`), and the worker's own recent patients and screenings. Registration (`POST /api/v1/patients`), consent (`POST /api/v1/consent`) and screening (`POST /api/ai/analyze`) reuse the existing routes; screenings are stored with `performedBy` and appear in the patient's history and the worker's history.
+
+**Admin records** — all routes `requireAuth` + `hospital:manage`; role `admin` (own facility only) or `system_admin` (all facilities, optional `hospitalId` filter).
+- `GET /api/v1/admin/records/options` — scoped facilities, mandals and villages for filters.
+- `GET /api/v1/admin/records/summary?groupBy=mandal|hospital|village|worker&hospitalId&mandal&villageId&from&to` — rows of `patients`, `screenings`, `high`, `moderate`, `low`, `pendingReview` plus `totals`. Counts 1–4 are returned as `"< 5"` (Invariant 3). Patient self-screenings are grouped as "Patient self-screening"; only staff are named.
+- `GET /api/v1/admin/records/summary.csv` — same summary as CSV (audited `ADMIN_RECORDS_SUMMARY_EXPORT`).
+- `GET /api/v1/admin/records/register.csv` — record-level screening register with patient IDs only (no names, phone numbers, addresses or Aadhaar data); audited `ADMIN_SCREENING_REGISTER_EXPORT`. CSV cells are quoted and formula-neutralised.
+- `GET /api/v1/admin/records/workers` — ASHA/ANM workers in scope with suppressed registration/screening counts and last activity.
+- `GET /api/v1/admin/records/workers/:userId/history` — the worker's registrations and screenings (audited `ADMIN_WORKER_HISTORY_VIEW`); 404 outside the admin's facility.
+- `POST /api/v1/admin/records/workers/:userId/reset-password` — issues a one-time temporary password, sets `mustChangePassword`, clears lockout (audited `ADMIN_WORKER_PASSWORD_RESET`). Doctor resets remain at `POST /api/v1/admin/doctors/:userId/reset-password`.
+
+**Screening summary change (project-owner decision, 2026-12-21)** — when a cloud vision AI result (Gemini / Cloudflare) exists, `riskLevel` and `referToSpecialist` follow the cloud AI; the trained models are returned separately in `trainedModels` (with `referralNeeded`, per-group `breakdown`, dental `probability`/`threshold`, model versions) and `cloudAnalysis` carries the cloud AI's own risk, confidence, provider and model. Without a cloud result, the higher of the stored label and the trained model is used.
+
+### Aadhaar card scan in the ASHA register form (2026-12-21)
+The ASHA/ANM register form (`#/field/register`) has a **MOCK** Aadhaar scan. It runs entirely in the browser: native `BarcodeDetector` or jsQR for the QR code, then Tesseract.js (English, one cached worker) for printed text only when the QR is missing or incomplete. No API is called for the scan. Card photos, the QR payload and Aadhaar digits never leave the device and are cleared after the scan. The form then sends only the allowed profile fields through `POST /api/v1/patients` with `registrationMethod: "health_worker_assisted"`, plus `ageEstimated` (worked out from the full date of birth) and the separate `pincode`.

@@ -1,6 +1,7 @@
 import { PatientPortal } from './portal/patient/PatientPortal';
 import { DoctorPortal } from './portal/doctor/DoctorPortal';
 import { AdminPortal } from './portal/admin/AdminPortal';
+import { AshaPortal } from './portal/asha/AshaPortal';
 import { HomePage, StaffAccessPage, AshaPortalPage, PatientLoginPage as EasyPatientLoginPage } from './portal/public/PublicPages';
 import { PatientRegisterPage } from './portal/public/PatientRegisterPage';
 import React, { useState, useEffect } from 'react';
@@ -451,6 +452,7 @@ export const App: React.FC = () => {
       if (role.includes('ADMIN') || role === 'DISTRICT_OFFICER') return '#/admin';
       if (role === 'PATIENT' || role === 'COMMUNITY_VOLUNTEER') return '#/patient';
       if (role.includes('DOCTOR') || role.includes('MEDICAL') || role === 'HOSPITAL_MANAGER') return '#/doctor';
+      if (['ASHA', 'ASHA_WORKER', 'ANM'].includes(role)) return '#/field';
       return '#/';
     };
     const completeLogin = (user: AuthUser, userTokens: AuthTokens) => {
@@ -562,6 +564,7 @@ export const App: React.FC = () => {
       if (r.includes('PATIENT') || r === 'COMMUNITY_VOLUNTEER') return '#/patient';
       if (r === 'DOCTOR' || r === 'SPECIALIST_DOCTOR' || r === 'MEDICAL_OFFICER' || r === 'CHIEF_MEDICAL_OFFICER' || r === 'HOSPITAL_MANAGER') return '#/doctor';
       if (r === 'SYSTEM_ADMIN' || r === 'ADMIN' || r === 'DISTRICT_OFFICER') return '#/admin';
+      if (r === 'ASHA' || r === 'ASHA_WORKER' || r === 'ANM') return '#/field';
       // Staff/frontline roles without a dedicated portal use the authenticated main workspace.
       return '#/';
     };
@@ -612,6 +615,22 @@ export const App: React.FC = () => {
       setLang(chosen);
       try { localStorage.setItem('aarogya_language', chosen); } catch { /* ignore */ }
     };
+
+    // ROUTE: /field — ASHA / ANM field portal (register, screen, my patients, offline queue)
+    if (currentRoute.startsWith('#/field') || (isFieldWorker && isLandingRoute)) {
+      return (
+        <>
+          <ProtectedRoute
+            allowedRoles={['ASHA', 'ASHA_WORKER', 'ANM']}
+            currentUser={currentUser}
+            onRedirectToLogin={() => (window.location.hash = '#/asha')}
+          >
+            <AshaPortal currentUser={currentUser} lang={lang} onChangeLang={changePortalLang} route={currentRoute.startsWith('#/field') ? currentRoute : '#/field'} onLogout={handleLogout} />
+          </ProtectedRoute>
+          {renderAssistant(true)}
+        </>
+      );
+    }
 
     // 3. ROUTE: /doctor — rebuilt doctor portal (schedule, start/end consultations, follow-ups)
     if (currentRoute.startsWith('#/doctor')) {

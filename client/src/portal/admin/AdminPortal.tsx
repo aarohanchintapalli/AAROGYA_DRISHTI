@@ -5,6 +5,7 @@ import { Icon } from '../icons';
 import { accessToken, api, fmtDate, initials, makeT, Translate, useApi } from '../lib';
 import { NotificationsPage } from '../SharedPages';
 import { Credentials, CredentialsDialog } from './CredentialsDialog';
+import { AshaWorkersPage, RecordsExportPage } from './AdminRecordsPages';
 import { FacilityDetailPage } from './FacilityDetailPage';
 
 /* ---------- Types ---------- */
@@ -463,6 +464,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ currentUser, lang, onC
     { key: 'doctors', label: t('admin.nav.doctors'), icon: 'users', mobile: true },
     { key: 'asha-applications', label: t('admin.nav.ashaApplications'), icon: 'users', mobile: true },
     { key: 'add-doctor', label: t('admin.nav.addDoctor'), icon: 'user', mobile: true },
+    { key: 'asha-workers', label: t('adminRec.navWorkers'), icon: 'users' },
+    { key: 'records', label: t('adminRec.navRecords'), icon: 'file' },
     isSystemAdmin || !ownHospitalId
       ? { key: 'facilities', label: t('admin.nav.facilities'), icon: 'clinic', mobile: true }
       : { key: 'my-facility', label: t('facility.myFacility'), icon: 'clinic', mobile: true },
@@ -475,6 +478,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ currentUser, lang, onC
   let content: React.ReactNode;
   switch (active) {
     case 'doctors': content = <DoctorsPage key={`${queryPart}-${refreshKey}`} t={t} lang={lang} initialStatus={query.get('status') || 'all'} onCredentials={showCredentials(true)} />; break;
+    case 'asha-workers': content = <AshaWorkersPage key={refreshKey} t={t} lang={lang} onCredentials={showCredentials(true)} />; break;
+    case 'records': content = <RecordsExportPage t={t} isSystemAdmin={isSystemAdmin} />; break;
     case 'asha-applications': content = <AshaApplicationsPage key={refreshKey} t={t} lang={lang} />; break;
     case 'add-doctor': content = <AddDoctorPage key={queryPart} t={t} reference={reference.data} referenceError={reference.error} onCreated={showCredentials(false)} presetHospitalId={query.get('hospital') || undefined} />; break;
     case 'facilities': case 'my-facility': content = facilityId

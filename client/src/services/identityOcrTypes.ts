@@ -10,6 +10,15 @@ export interface ExtractedIdentityFields {
   genderDisplay?: string;
   guardianName?: string;
   address?: string;
+  /** Address parts, kept separately so the form can show them; `address` is the verbatim joined line (no PIN code). */
+  careOf?: string;
+  house?: string;
+  street?: string;
+  landmark?: string;
+  locality?: string;
+  postOffice?: string;
+  district?: string;
+  state?: string;
   village?: string;
   mandal?: string;
   habitation?: string;

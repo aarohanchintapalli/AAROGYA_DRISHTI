@@ -41,6 +41,29 @@ function birthYear(value?: string): number | undefined {
   return year >= 1900 && year <= new Date().getFullYear() ? year : undefined;
 }
 
+/**
+ * Age in completed years. Uses the full date of birth (DD-MM-YYYY, DD/MM/YYYY or YYYY-MM-DD) when present,
+ * so a birthday later this year is not counted yet; falls back to the year of birth alone.
+ */
+export function ageFromDob(dob?: string, yearOfBirth?: number, today = new Date()): number | undefined {
+  const text = dob?.trim() || '';
+  let day: number | undefined; let month: number | undefined; let year: number | undefined;
+  const dmy = text.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
+  const ymd = text.match(/^(\d{4})[/.-](\d{1,2})[/.-](\d{1,2})$/);
+  if (dmy) { day = Number(dmy[1]); month = Number(dmy[2]); year = Number(dmy[3]); }
+  else if (ymd) { year = Number(ymd[1]); month = Number(ymd[2]); day = Number(ymd[3]); }
+  else year = yearOfBirth ?? birthYear(text);
+  if (!year || year < 1900 || year > today.getFullYear()) return undefined;
+  let age = today.getFullYear() - year;
+  if (day && month && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+    const birthdayPassed = today.getMonth() + 1 > month || (today.getMonth() + 1 === month && today.getDate() >= day);
+    if (!birthdayPassed) age -= 1;
+  }
+  return age >= 0 && age <= 120 ? age : undefined;
+}
+
+const clean = (value?: string) => value?.replace(/\s+/g, ' ').trim() || undefined;
+
 function normalizeGender(value?: string): ExtractedIdentityFields['gender'] {
   const gender = value?.trim().toLowerCase();
   if (['m', 'male', 'पुरुष', 'పురుషుడు'].includes(gender || '')) return 'male';
@@ -63,17 +86,28 @@ function fromAttributes(attributes: Record<string, string>): ExtractedIdentityFi
   const dob = attr('dob') || attr('yob');
   const uid = attr('uid') || attr('aadhaar') || attr('referenceid') || '';
   const digits = uid.replace(/\D/g, '');
-  const addressParts = ['co', 'house', 'street', 'loc', 'vtc', 'subdist', 'dist', 'state']
+  // Verbatim address line from the card parts (C/O, house, street, landmark, locality, village, PO, mandal, district, state); PIN code kept apart.
+  const addressParts = ['co', 'house', 'street', 'lm', 'loc', 'vtc', 'po', 'subdist', 'dist', 'state']
     .map((key) => attr(key))
     .filter((part): part is string => Boolean(part));
   const address = attr('address') || addressParts.join(', ');
+  const yearOfBirth = birthYear(dob);
   const fields: ExtractedIdentityFields = {
     fullName: attr('name'),
     dob,
-    yearOfBirth: birthYear(dob),
+    yearOfBirth,
+    ageEstimated: ageFromDob(dob, yearOfBirth),
     gender: normalizeGender(attr('gender')),
     genderDisplay: displayGender(attr('gender')),
     address,
+    careOf: clean(attr('co')),
+    house: clean(attr('house')),
+    street: clean(attr('street')),
+    landmark: clean(attr('lm')),
+    locality: clean(attr('loc')),
+    postOffice: clean(attr('po')),
+    district: clean(attr('dist')),
+    state: clean(attr('state')),
     village: attr('vtc') || attr('loc'),
     mandal: attr('subdist'),
     habitation: attr('lm'),
@@ -145,25 +179,39 @@ function parseSecureQr(payload: string): ExtractedIdentityFields | undefined {
         start = index + 1;
       }
     }
-    if (values.length < 15) return undefined;
-    const [referenceId, name, dob, gender, careOf, district, landmark, house, location, pincode, postOffice, state, street, subDistrict, vtc] = values;
+    // Field order (UIDAI secure QR): V2/V3 start with a version marker and the email/mobile indicator; V1 starts with
+    // the indicator alone; very old samples start directly with the reference ID.
+    const offset = /^V\d$/i.test(values[0]?.trim() || '') ? 2 : /^[0-3]$/.test(values[0]?.trim() || '') ? 1 : 0;
+    const v = values.slice(offset);
+    if (v.length < 15) return undefined;
+    const [referenceId, name, dob, gender, careOf, district, landmark, house, location, pincode, postOffice, state, street, subDistrict, vtc] = v.map((part) => part.trim());
     const referenceDigits = referenceId.replace(/\D/g, '');
-    const address = [careOf, house, street, location, vtc, subDistrict, district, postOffice, state]
-      .map((part) => part.trim())
+    const address = [careOf, house, street, landmark, location, vtc, postOffice, subDistrict, district, state]
       .filter(Boolean)
       .join(', ');
+    const yearOfBirth = birthYear(dob);
     const fields: ExtractedIdentityFields = {
-      fullName: name.trim() || undefined,
-      dob: dob.trim() || undefined,
-      yearOfBirth: birthYear(dob),
+      fullName: name || undefined,
+      dob: dob || undefined,
+      yearOfBirth,
+      ageEstimated: ageFromDob(dob, yearOfBirth),
       gender: normalizeGender(gender),
       genderDisplay: displayGender(gender),
       address: address || undefined,
-      village: vtc.trim() || location.trim() || undefined,
-      mandal: subDistrict.trim() || undefined,
-      habitation: landmark.trim() || undefined,
-      pincode: pincode.trim().match(/^[1-9]\d{5}$/)?.[0],
-      maskedIdentity: referenceDigits.length >= 4 ? `XXXX-XXXX-${referenceDigits.slice(-4)}` : undefined,
+      careOf: clean(careOf),
+      house: clean(house),
+      street: clean(street),
+      landmark: clean(landmark),
+      locality: clean(location),
+      postOffice: clean(postOffice),
+      district: clean(district),
+      state: clean(state),
+      village: vtc || location || undefined,
+      mandal: subDistrict || undefined,
+      habitation: landmark || undefined,
+      pincode: pincode.match(/^[1-9]\d{5}$/)?.[0],
+      // A real reference ID is the LAST 4 Aadhaar digits followed by a 17-digit timestamp; shown masked only, never sent.
+      maskedIdentity: referenceDigits.length >= 21 ? `XXXX-XXXX-${referenceDigits.slice(0, 4)}` : referenceDigits.length >= 4 ? `XXXX-XXXX-${referenceDigits.slice(-4)}` : undefined,
       fieldSources: {},
     };
     Object.keys(fields).forEach((key) => {

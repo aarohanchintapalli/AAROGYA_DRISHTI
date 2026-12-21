@@ -176,6 +176,7 @@ erDiagram
   - `villageName`: `String` (Required)
   - `mandal`: `String` (Required, Indexed)
   - `originalAddressText`: `String` (Required, preserved verbatim)
+  - `pincode`: `String` (Optional, 6-digit Indian PIN `^[1-9]\d{5}$`, stored separately from the verbatim address; added 2026-12-21)
   - `hospitalId`: `String` (Required, Indexed)
   - `registeredBy`: `String` (Required)
   - `registeredAt`: `Date` (Default: Date.now)

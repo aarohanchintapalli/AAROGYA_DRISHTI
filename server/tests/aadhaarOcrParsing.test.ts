@@ -1,6 +1,6 @@
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { parseAadhaarQrPayload, isValidAadhaarNumber } from '../../client/src/services/aadhaarQr';
+import { ageFromDob, parseAadhaarQrPayload, isValidAadhaarNumber } from '../../client/src/services/aadhaarQr';
 import { parseIdentityOcrText } from '../../client/src/services/identityTextParser';
 
 const validSyntheticAadhaar = Array.from({ length: 10 }, (_, digit) => `23456789012${digit}`)
@@ -75,5 +75,42 @@ describe('On-device Aadhaar OCR parsing', () => {
     expect(isValidAadhaarNumber(validSyntheticAadhaar)).toBe(true);
     expect(isValidAadhaarNumber(`1${validSyntheticAadhaar.slice(1)}`)).toBe(false);
     expect(isValidAadhaarNumber('234567890123')).toBe(false);
+  });
+
+  const securePayload = (values: string[]) => {
+    const chunks = values.flatMap((value, index) => index < values.length - 1 ? [Buffer.from(value), Buffer.from([255])] : [Buffer.from(value)]);
+    return BigInt(`0x${gzipSync(Buffer.concat(chunks)).toString('hex')}`).toString(10);
+  };
+  // Order after the prefix: referenceId, name, dob, gender, careOf, district, landmark, house, location, pincode, postOffice, state, street, subDistrict, vtc
+  const body = ['7890' + '20261221103015123', 'Sravani Korra', '15-08-1984', 'F', 'W/O Ramu Korra', 'Alluri Sitharama Raju', 'Near Old Mango Tree', '4-56', 'Dumbriguda Colony', '531151', 'Dumbriguda', 'Andhra Pradesh', 'School Street', 'Dumbriguda', 'Dumbriguda'];
+
+  it('reads V2 secure QR (version marker + email/mobile flag) with address parts and PIN code kept apart', () => {
+    const fields = parseAadhaarQrPayload(securePayload(['V2', '3', ...body, 'signature-and-photo-bytes']));
+    expect(fields).toMatchObject({
+      fullName: 'Sravani Korra', dob: '15-08-1984', yearOfBirth: 1984, gender: 'female',
+      careOf: 'W/O Ramu Korra', house: '4-56', street: 'School Street', landmark: 'Near Old Mango Tree', locality: 'Dumbriguda Colony',
+      village: 'Dumbriguda', postOffice: 'Dumbriguda', mandal: 'Dumbriguda', district: 'Alluri Sitharama Raju', state: 'Andhra Pradesh',
+      pincode: '531151',
+      // Reference ID = last 4 Aadhaar digits + timestamp.
+      maskedIdentity: 'XXXX-XXXX-7890',
+    });
+    expect(fields?.address).toContain('Near Old Mango Tree');
+    expect(fields?.address).not.toContain('531151');
+    expect(typeof fields?.ageEstimated).toBe('number');
+  });
+
+  it('reads V1 secure QR that starts with the email/mobile flag only', () => {
+    expect(parseAadhaarQrPayload(securePayload(['1', ...body]))).toMatchObject({ fullName: 'Sravani Korra', pincode: '531151', district: 'Alluri Sitharama Raju' });
+  });
+
+  it('calculates age from the full date of birth, counting the birthday only once it has passed', () => {
+    const today = new Date(2026, 11, 21); // 21 Dec 2026
+    expect(ageFromDob('15-08-1984', undefined, today)).toBe(42);
+    expect(ageFromDob('25-12-1984', undefined, today)).toBe(41);
+    expect(ageFromDob('21/12/1984', undefined, today)).toBe(42);
+    expect(ageFromDob('1984-12-22', undefined, today)).toBe(41);
+    expect(ageFromDob('1984', undefined, today)).toBe(42);
+    expect(ageFromDob(undefined, 1990, today)).toBe(36);
+    expect(ageFromDob('31-12-2030', undefined, today)).toBeUndefined();
   });
 });

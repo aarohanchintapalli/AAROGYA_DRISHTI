@@ -136,7 +136,7 @@ export async function runTrainedModels(image: ScreeningImage): Promise<{ oralMod
 /**
  * Screens one photo with both trained models and, when a cloud AI key is configured, the detailed description
  * from Gemini, Grok or Cloudflare. They run in parallel and each result is kept separately.
- * A referral raised by either the trained model or the cloud AI is always kept: one never cancels the other.
+ * When the cloud AI answers it is the main result; the trained models are stored alongside as a secondary view.
  */
 export async function analyzeOralScreeningImage(input: ScreeningImage & {
   patientNote?: string;
@@ -171,7 +171,8 @@ export async function analyzeOralScreeningImage(input: ScreeningImage & {
     label: geminiAnalysis.riskTier,
     confidence: geminiAnalysis.confidenceScore,
     probabilities: {},
-    referToSpecialist: geminiAnalysis.recommendedDoctor.urgency === 'urgent' || Boolean(oralModel?.referToSpecialist),
+    // The cloud AI is the main result; the trained model's own referral flag stays in oralModel for the secondary view.
+    referToSpecialist: geminiAnalysis.recommendedDoctor.urgency === 'urgent',
     modelVersion: cloudModelVersion(geminiAnalysis),
     ...(imageQuality ? { imageQuality } : {}),
     geminiAnalysis,

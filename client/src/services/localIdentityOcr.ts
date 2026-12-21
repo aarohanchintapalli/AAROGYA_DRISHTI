@@ -16,6 +16,12 @@ function loadImage(source: string): Promise<HTMLImageElement> {
   });
 }
 
+/** Renders the image so its longest side is at most `maxSide` pixels (never upscaled beyond 2x). */
+function renderBounded(image: HTMLImageElement, maxSide: number, enhance: boolean): ImageData {
+  const scale = Math.min(2, maxSide / Math.max(image.naturalWidth, image.naturalHeight));
+  return renderImage(image, scale, enhance);
+}
+
 function renderImage(image: HTMLImageElement, scale: number, enhance: boolean): ImageData {
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
@@ -33,23 +39,70 @@ function renderImage(image: HTMLImageElement, scale: number, enhance: boolean): 
       pixels[index + 1] = contrast;
       pixels[index + 2] = contrast;
     }
-    context.putImageData(imageData, 0, 0);
-    return context.getImageData(0, 0, canvas.width, canvas.height);
   }
   return imageData;
 }
 
-function scanQr(image: HTMLImageElement): ExtractedIdentityFields | undefined {
-  for (const scale of [1, 1.5, 2, 0.75]) {
-    for (const enhance of [false, true]) {
-      const imageData = renderImage(image, scale, enhance);
-      const decoded = jsQR(imageData.data, imageData.width, imageData.height, { inversionAttempts: 'attemptBoth' });
-      if (!decoded?.data) continue;
-      const fields = parseAadhaarQrPayload(decoded.data);
+/** The browser's built-in QR reader (Chrome / Android). It runs on the device and is much faster than jsQR. */
+async function scanQrNative(image: HTMLImageElement | HTMLCanvasElement): Promise<ExtractedIdentityFields | undefined> {
+  const Detector = (globalThis as any).BarcodeDetector;
+  if (!Detector) return undefined;
+  try {
+    const formats: string[] | undefined = await Detector.getSupportedFormats?.();
+    if (formats && !formats.includes('qr_code')) return undefined;
+    const codes: Array<{ rawValue?: string }> = await new Detector({ formats: ['qr_code'] }).detect(image);
+    for (const code of codes) {
+      const fields = code.rawValue ? parseAadhaarQrPayload(code.rawValue) : undefined;
       if (fields) return fields;
     }
+  } catch { /* fall back to jsQR */ }
+  return undefined;
+}
+
+/**
+ * jsQR fallback at a few bounded sizes. The old code tried 8 passes up to 2x full resolution
+ * (about 48 megapixels for a phone photo); this caps every pass at 2,200 px on the longest side.
+ */
+function scanQrJs(image: HTMLImageElement): ExtractedIdentityFields | undefined {
+  const attempts: Array<[number, boolean]> = [[1600, false], [2200, false], [1100, false], [1600, true]];
+  for (const [maxSide, enhance] of attempts) {
+    const imageData = renderBounded(image, maxSide, enhance);
+    const decoded = jsQR(imageData.data, imageData.width, imageData.height, { inversionAttempts: enhance ? 'attemptBoth' : 'dontInvert' });
+    if (!decoded?.data) continue;
+    const fields = parseAadhaarQrPayload(decoded.data);
+    if (fields) return fields;
   }
   return undefined;
+}
+
+async function scanQr(image: HTMLImageElement): Promise<ExtractedIdentityFields | undefined> {
+  return (await scanQrNative(image)) || scanQrJs(image);
+}
+
+/*
+ * Live camera QR reading. The camera component passes the cropped card area of the current frame here a couple of
+ * times a second; when an Aadhaar QR decodes it captures that frame at once and remembers the decoded fields for that
+ * image, so "Read card details" returns without scanning again. All in browser memory only (Invariant 5).
+ */
+const liveQrResults = new Map<string, ExtractedIdentityFields>();
+
+export async function scanCardQrFrame(canvas: HTMLCanvasElement): Promise<ExtractedIdentityFields | undefined> {
+  const native = await scanQrNative(canvas);
+  if (native || (globalThis as any).BarcodeDetector) return native;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  if (!context) return undefined;
+  const data = context.getImageData(0, 0, canvas.width, canvas.height);
+  const decoded = jsQR(data.data, data.width, data.height, { inversionAttempts: 'dontInvert' });
+  return decoded?.data ? parseAadhaarQrPayload(decoded.data) : undefined;
+}
+
+export function rememberCardQr(image: string, fields: ExtractedIdentityFields): void {
+  liveQrResults.set(image, fields);
+  while (liveQrResults.size > 4) liveQrResults.delete(liveQrResults.keys().next().value as string);
+}
+
+export function forgetCardQr(): void {
+  liveQrResults.clear();
 }
 
 function inspectImage(image: HTMLImageElement): string | undefined {
@@ -110,7 +163,7 @@ function inspectImage(image: HTMLImageElement): string | undefined {
   return undefined;
 }
 
-function preprocessForOcr(image: HTMLImageElement): string {
+function preprocessForOcr(image: HTMLImageElement): HTMLCanvasElement {
   const analysisScale = Math.min(1, 1000 / Math.max(image.naturalWidth, image.naturalHeight));
   const analysisCanvas = document.createElement('canvas');
   analysisCanvas.width = Math.max(1, Math.round(image.naturalWidth * analysisScale));
@@ -156,9 +209,11 @@ function preprocessForOcr(image: HTMLImageElement): string {
     };
   }
 
+  // About 1,800 px across the card is enough for Tesseract; the old 2x full-resolution image made OCR very slow.
+  const ocrScale = Math.max(0.4, Math.min(2, 1800 / Math.max(1, crop.width)));
   const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, crop.width * 2);
-  canvas.height = Math.max(1, crop.height * 2);
+  canvas.width = Math.max(1, Math.round(crop.width * ocrScale));
+  canvas.height = Math.max(1, Math.round(crop.height * ocrScale));
   const context = canvas.getContext('2d', { willReadFrequently: true });
   if (!context) throw new Error('Image processing is unavailable in this browser.');
   context.drawImage(image, crop.x, crop.y, crop.width, crop.height, 0, 0, canvas.width, canvas.height);
@@ -172,7 +227,7 @@ function preprocessForOcr(image: HTMLImageElement): string {
     pixels[index + 2] = contrast;
   }
   context.putImageData(imageData, 0, 0);
-  return canvas.toDataURL('image/png');
+  return canvas;
 }
 
 function mergeFields(ocr: ExtractedIdentityFields, qr: ExtractedIdentityFields): ExtractedIdentityFields {
@@ -183,6 +238,42 @@ function mergeFields(ocr: ExtractedIdentityFields, qr: ExtractedIdentityFields):
   return merged;
 }
 
+/*
+ * One Tesseract worker, created once and reused. English only: every Aadhaar card prints its labels, name and address
+ * in English, and loading eng+tel+hin made each scan download and run three language models.
+ * Everything runs in the browser; card images and recognised text are never sent to any server (Invariant 5).
+ */
+type OcrWorker = Awaited<ReturnType<typeof createWorker>>;
+let workerPromise: Promise<OcrWorker> | null = null;
+let progressHandler: ((percent: number) => void) | undefined;
+let idleTimer: ReturnType<typeof setTimeout> | undefined;
+
+function getOcrWorker(): Promise<OcrWorker> {
+  if (!workerPromise) {
+    workerPromise = createWorker('eng', 1, {
+      workerPath: workerUrl,
+      logger: (message) => {
+        if (message.status === 'recognizing text' && typeof message.progress === 'number') progressHandler?.(30 + Math.round(message.progress * 70));
+      },
+    }).catch((error) => { workerPromise = null; throw error; });
+  }
+  return workerPromise;
+}
+
+/** Releases the OCR engine after a few idle minutes so it does not hold memory on low-end phones. */
+function scheduleIdleRelease() {
+  if (idleTimer) clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    const pending = workerPromise; workerPromise = null;
+    void pending?.then((worker) => worker.terminate()).catch(() => undefined);
+  }, 3 * 60_000);
+}
+
+/** Starts loading the OCR engine in the background, e.g. when the scan screen opens, so the scan itself is quick. */
+export function prepareIdentityOcr(): void {
+  void getOcrWorker().then(scheduleIdleRelease).catch(() => undefined);
+}
+
 export async function extractIdentityFromImages(
   images: string[],
   kind: IdentityDocumentKind,
@@ -191,29 +282,29 @@ export async function extractIdentityFromImages(
   if (!images.length || !images[0]) throw new Error('Select a card image before starting OCR.');
 
   const qrFields: ExtractedIdentityFields = { fieldSources: {} };
-  const imageElements = await Promise.all(images.filter(Boolean).map(loadImage));
+  const sources = images.filter(Boolean);
+  const imageElements = await Promise.all(sources.map(loadImage));
   const qualityError = imageElements.map(inspectImage).find(Boolean);
   if (qualityError) throw new Error(qualityError);
+  onProgress?.(5);
 
-  for (const image of imageElements) {
-    const fields = scanQr(image);
+  // 1. QR first: the secure QR holds every field, so a readable QR skips OCR entirely.
+  //    A QR already decoded live in the camera is reused instead of being scanned again.
+  for (const [index, image] of imageElements.entries()) {
+    const fields = liveQrResults.get(sources[index]) || await scanQr(image);
     if (fields) Object.assign(qrFields, mergeFields(qrFields, fields));
   }
+  forgetCardQr();
+  onProgress?.(20);
 
-  const needsOcr = kind === 'abha' || !qrFields.fullName || !qrFields.gender || !qrFields.yearOfBirth || !qrFields.address || !qrFields.village || !qrFields.mandal || !qrFields.pincode;
-  if (!needsOcr) return qrFields;
+  const needsOcr = kind === 'abha' || !qrFields.fullName || !qrFields.gender || !qrFields.yearOfBirth || !qrFields.address || !qrFields.village || !qrFields.pincode;
+  if (!needsOcr) { onProgress?.(100); return qrFields; }
 
-  // Tesseract runs in the browser; card images and recognized text are never sent to an API.
-  const worker = await createWorker('eng+tel+hin', 1, {
-    workerPath: workerUrl,
-    logger: (message) => {
-      if (message.status === 'recognizing text' && typeof message.progress === 'number') {
-        onProgress?.(Math.round(message.progress * 100));
-      }
-    },
-  });
-
+  // 2. OCR on the printed text, only for what the QR did not give.
+  progressHandler = onProgress;
   try {
+    const worker = await getOcrWorker();
+    onProgress?.(30);
     const texts: string[] = [];
     for (const image of imageElements) {
       const result = await worker.recognize(preprocessForOcr(image));
@@ -224,8 +315,10 @@ export async function extractIdentityFromImages(
     if (Object.keys(merged).every((key) => key === 'fieldSources' || key === 'qualityError' || merged[key as keyof ExtractedIdentityFields] === undefined)) {
       throw new Error('Aadhaar details could not be read from the QR code or text. Check the card image and retake both sides.');
     }
+    onProgress?.(100);
     return merged;
   } finally {
-    await worker.terminate();
+    progressHandler = undefined;
+    scheduleIdleRelease();
   }
 }

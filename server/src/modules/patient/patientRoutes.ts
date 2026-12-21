@@ -34,6 +34,7 @@ const CreatePatientSchema = z.object({
   mandal: z.string().min(1, 'Mandal required'),
   district: z.string().default('Alluri Sitharama Raju'),
   originalAddressText: z.string().min(1, 'Original submitted address text is required'),
+  pincode: z.string().regex(/^[1-9]\d{5}$/, 'PIN code must be 6 digits').optional(),
   emergencyContact: z.string().optional(),
   caregiverDetails: z.string().optional(),
   maskedAadhaar: z.string().optional(),
@@ -249,6 +250,7 @@ router.post(
         mandal: resolvedMandal,
         district: data.district || 'Alluri Sitharama Raju',
         originalAddressText: data.originalAddressText, // Preserved verbatim
+        ...(data.pincode ? { pincode: data.pincode } : {}),
         emergencyContact: data.emergencyContact?.trim() || undefined,
         caregiverDetails: data.caregiverDetails?.trim() || undefined,
         maskedAadhaar: isFieldWorker ? undefined : data.maskedAadhaar?.trim() || undefined,
@@ -645,6 +647,7 @@ router.post(
           mandal: patientData.mandal,
           district: patientData.district || 'Alluri Sitharama Raju',
           originalAddressText: patientData.originalAddressText,
+          ...(patientData.pincode ? { pincode: patientData.pincode } : {}),
           hospitalId: patientData.hospitalId,
           registeredBy: req.user!.id,
           registeredAt: new Date(),
