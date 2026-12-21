@@ -30,6 +30,7 @@ import { consultationRouter } from './modules/consultation/consultationRoutes.js
 import { consultationSessionRouter } from './modules/consultation/consultationSessionRoutes.js';
 import { adminRecordsRouter } from './modules/worker/adminRecordsRoutes.js';
 import { fieldWorkRouter } from './modules/worker/fieldWorkRoutes.js';
+import { doctorMatchRouter } from './modules/consultation/doctorMatchRoutes.js';
 import { doctorAdminRouter } from './modules/doctorAdmin/doctorAdminRoutes.js';
 import { facilityOpsRouter } from './modules/facility/facilityOpsRoutes.js';
 import { patientRecordsRouter } from './modules/consultation/patientRecordsRoutes.js';
@@ -165,6 +166,7 @@ export function createApp(): Express {
   // Phase 13 Teleconsultation Workflow
   app.use('/api/v1/teleconsultation', teleconsultationRouter);
   app.use('/api/v1/consultations', consultationRouter);
+  app.use('/api/v1/doctor-match', doctorMatchRouter);
   app.use('/api/v1/consultation-sessions', consultationSessionRouter);
   app.use('/api/v1/patient-records', patientRecordsRouter);
   app.use('/api/v1/patient-care', patientCareRouter);

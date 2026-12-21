@@ -10,8 +10,10 @@ import './styles/index.css';
 import './styles/cinematicBackdrop.css';
 import './styles/avengersVfx.css';
 import './styles/theme.css';
+import { startAutoSync } from './offline/autoSync';
 
 installApiBaseUrl();
+startAutoSync();
 
 // Register Service Worker for PWA Offline Caching (Production only)
 if ('serviceWorker' in navigator) {

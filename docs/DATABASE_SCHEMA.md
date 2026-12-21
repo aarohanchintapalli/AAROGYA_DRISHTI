@@ -545,3 +545,20 @@ Doctor sidebar destinations now remain under `/doctor/:section` (queue, appointm
 # Patient record access policy — 2026-11-13
 
 No persisted schema change. Exact-ID record reads by verified doctors may span facilities. AuditLog retains the actor, patient/file resource, timestamp, and read action; cross-facility record reads use metadata.reason `verified_doctor_lookup`. The response-only `access.canPrescribe` flag is derived from facility or appointment association; write authorization remains enforced separately.
+
+### Collection: `screening_translations` (2026-12-21)
+- **Purpose:** cached translations of a screening's AI free text, so a result can be shown in the user's language. It is a separate document, and the `ai_screenings` record is never modified.
+- **Fields:**
+  - `screeningId` (String)
+  - `language` (`en`|`te`|`hi`)
+  - `fields` (Mixed: flat map of the translated summary fields, already safety-filtered)
+  - `provider`, `model`, `createdAt`
+- **Index:** unique `{ screeningId, language }`.
+
+### Client IndexedDB (Dexie v6, 2026-12-21)
+- `apiCache` (`key` = `userId|path`): last good read-only API response for offline screens. Cleared on logout.
+- `screeningOutbox` (`&clientId`): offline screenings. The photo is AES-GCM encrypted. Each record also holds `patientId` or `pendingPatientMutationId`, an optional offline consent, the on-device result, status and attempts. The photo is removed once the upload succeeds.
+
+### Reference data: LGD villages (2026-12-21)
+- `server/src/modules/reference/asrLgdVillages.ts` is generated from LGD (snapshot 2026-12-08). It holds 3,311 revenue villages in 23 mandals, each with LGD code, Census 2011 code and LGD PIN code.
+- Since 2025-12-31, the Rampachodavaram and Chinturu divisions are in Polavaram district (`currentDistrict`).

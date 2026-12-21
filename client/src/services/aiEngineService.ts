@@ -698,3 +698,71 @@ export async function syncPendingAiScreenings(token?: string): Promise<{ synced:
 
   return { synced: 0, skipped: 0 };
 }
+
+// =============================================================================
+// Offline screening: both trained models on this phone, no network needed.
+// =============================================================================
+export type OfflineLesionGroup = 'typical' | 'irritation' | 'patch_to_monitor' | 'high_concern';
+export interface OfflineScreeningResult {
+  lesion: { group: OfflineLesionGroup; confidence: number; referralNeeded: boolean; breakdown: Array<{ group: OfflineLesionGroup; probability: number }> } | null;
+  dental: Array<{ finding: string; flagged: boolean; probability: number; threshold: number }>;
+  riskLevel: 'low' | 'moderate' | 'high';
+  imageQuality: ImageQualityCheckResult;
+  modelVersion: string;
+}
+
+// Internal class names never reach the screen: they map to the same patient-safe groups the server uses (Invariant 1).
+const OFFLINE_GROUP: Record<string, { group: OfflineLesionGroup; risk: 'low' | 'moderate' | 'high' }> = {
+  normal: { group: 'typical', risk: 'low' },
+  benign_inflammatory: { group: 'irritation', risk: 'low' },
+  opmd: { group: 'patch_to_monitor', risk: 'moderate' },
+  suspected_malignant: { group: 'high_concern', risk: 'high' },
+};
+
+async function fileToCanvas(file: Blob): Promise<HTMLCanvasElement> {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext('2d', { willReadFrequently: true })!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close?.();
+  return canvas;
+}
+
+/** Runs the oral and dental ONNX models on this device. Used when there is no internet; the photo is uploaded later. */
+export async function runOfflineScreening(file: Blob): Promise<OfflineScreeningResult> {
+  const canvas = await fileToCanvas(file);
+  const imageQuality = evaluateImageQualityClient(canvas, canvas.getContext('2d')!);
+  const [oral, dental] = await Promise.allSettled([runOnDeviceMucosalInference(canvas, imageQuality), runOnDeviceDentalInference(canvas, imageQuality)]);
+  if (oral.status === 'rejected' && dental.status === 'rejected') throw oral.reason;
+
+  let lesion: OfflineScreeningResult['lesion'] = null;
+  let riskLevel: OfflineScreeningResult['riskLevel'] = 'low';
+  if (oral.status === 'fulfilled') {
+    const mapped = OFFLINE_GROUP[oral.value.label || ''] || OFFLINE_GROUP.benign_inflammatory;
+    const totals = new Map<OfflineLesionGroup, number>();
+    for (const [cls, probability] of Object.entries(oral.value.probabilities || {})) {
+      const group = OFFLINE_GROUP[cls]?.group;
+      if (group) totals.set(group, (totals.get(group) || 0) + probability);
+    }
+    lesion = {
+      group: mapped.group,
+      confidence: oral.value.confidence,
+      referralNeeded: mapped.risk !== 'low',
+      breakdown: [...totals.entries()].map(([group, probability]) => ({ group, probability })).sort((a, b) => b.probability - a.probability),
+    };
+    riskLevel = mapped.risk;
+  }
+  const dentalFindings = dental.status === 'fulfilled'
+    ? dental.value.findings.map((f) => ({ finding: f.label, flagged: f.flagged, probability: f.probability, threshold: f.threshold }))
+    : [];
+  if (riskLevel === 'low' && dental.status === 'fulfilled' && dental.value.seeDentistRecommended) riskLevel = 'moderate';
+  return {
+    lesion,
+    dental: dentalFindings,
+    riskLevel,
+    imageQuality,
+    modelVersion: [oral.status === 'fulfilled' ? oral.value.modelVersion : null, dental.status === 'fulfilled' ? dental.value.modelVersion : null].filter(Boolean).join(' + '),
+  };
+}

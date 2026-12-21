@@ -781,3 +781,15 @@
 .adp-camera-hint { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); padding: 5px 12px; border-radius: 999px; background: rgba(0, 0, 0, .65); color: #fff; font-size: .82rem; font-weight: 700; white-space: nowrap; }
 .adp-camera-hint.ok { background: var(--adp-primary); }
 .adp-card-pair { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+
+/* Offline / sync status bar — every portal */
+.adp-syncbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 9px 18px; font-size: 0.88rem; font-weight: 600; border-bottom: 1px solid transparent; }
+.adp-syncbar b { font-weight: 700; padding: 2px 10px; border-radius: 999px; background: rgba(255,255,255,0.55); }
+.adp-syncbar button { margin-left: auto; border: 0; border-radius: 999px; padding: 6px 14px; font: inherit; font-size: 0.82rem; cursor: pointer; background: #0f5fa8; color: #fff; }
+.adp-syncbar-dot { width: 9px; height: 9px; border-radius: 50%; background: currentColor; flex: none; }
+.adp-syncbar.is-offline { background: #fff4e0; color: #8a4b00; border-color: #f3d29b; }
+.adp-syncbar.is-pending { background: #eaf3ff; color: #0f4c8a; border-color: #c7dcf7; }
+.adp-syncbar.is-syncing { background: #eaf3ff; color: #0f4c8a; border-color: #c7dcf7; }
+.adp-syncbar.is-syncing .adp-syncbar-dot { animation: adp-sync-pulse 1s ease-in-out infinite; }
+.adp-syncbar.is-synced { background: #e8f7ee; color: #18663a; border-color: #bfe5cd; }
+@keyframes adp-sync-pulse { 50% { opacity: 0.25; } }

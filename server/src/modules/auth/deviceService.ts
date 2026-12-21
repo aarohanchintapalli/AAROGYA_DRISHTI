@@ -9,7 +9,9 @@ import {
 import { getRoleCapabilities } from './authorizationEngine.js';
 import { logger } from '../../config/logger.js';
 
-const REFRESH_TTL_DAYS = 30;
+// Sliding device session: every refresh extends it, so a phone in regular use stays signed in until the user logs out
+// (or an admin revokes the device). Field phones can be offline for weeks, hence the long default.
+const REFRESH_TTL_DAYS = Math.min(365, Math.max(1, Number(process.env.REFRESH_TOKEN_TTL_DAYS) || 180));
 
 export interface TokenPair {
   accessToken: string;

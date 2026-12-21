@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { LanguageCode } from '../i18n';
 import { BrandMark, Icon } from './icons';
 import { initials, Translate } from './lib';
+import { getSyncStatus, runSync, SyncStatus } from '../offline/autoSync';
 import './portal.css';
 
 export interface PortalNavItem { key: string; label: string; icon: keyof typeof Icon; badge?: number; mobile?: boolean }
@@ -26,6 +27,27 @@ const LANGS: Array<{ code: LanguageCode; label: string }> = [
   { code: 'te', label: 'తెలుగు' },
   { code: 'hi', label: 'हिन्दी' },
 ];
+
+/** Shown for every role: offline state, items waiting to sync, and a manual sync button. */
+const OfflineSyncBar: React.FC<{ t: Translate }> = ({ t }) => {
+  const [online, setOnline] = useState(() => navigator.onLine);
+  const [sync, setSync] = useState<SyncStatus>(() => getSyncStatus());
+  const [justSynced, setJustSynced] = useState(false);
+  useEffect(() => {
+    const on = () => setOnline(true); const off = () => setOnline(false);
+    const onStatus = (event: Event) => setSync({ ...(event as CustomEvent<SyncStatus>).detail });
+    let hide: number | undefined;
+    const onSynced = () => { setJustSynced(true); window.clearTimeout(hide); hide = window.setTimeout(() => setJustSynced(false), 4000); };
+    window.addEventListener('online', on); window.addEventListener('offline', off);
+    window.addEventListener('aarogya:sync-status', onStatus); window.addEventListener('aarogya:synced', onSynced);
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); window.removeEventListener('aarogya:sync-status', onStatus); window.removeEventListener('aarogya:synced', onSynced); window.clearTimeout(hide); };
+  }, []);
+  if (!online) return <div className="adp-syncbar is-offline" role="status"><span className="adp-syncbar-dot" />{t('offline.bannerOffline')}{sync.waiting > 0 && <b>{t('offline.bannerPending', { n: sync.waiting })}</b>}</div>;
+  if (sync.running) return <div className="adp-syncbar is-syncing" role="status"><span className="adp-syncbar-dot" />{t('offline.bannerSyncing')}</div>;
+  if (sync.waiting > 0) return <div className="adp-syncbar is-pending" role="status"><span className="adp-syncbar-dot" />{t('offline.bannerPending', { n: sync.waiting })}<button type="button" onClick={() => { void runSync(); }}>{t('offline.syncNow')}</button></div>;
+  if (justSynced) return <div className="adp-syncbar is-synced" role="status"><span className="adp-syncbar-dot" />{t('offline.bannerSynced')}</div>;
+  return null;
+};
 
 export const PortalShell: React.FC<PortalShellProps> = ({ t, lang, onChangeLang, userName, userRole, nav, active, onNavigate, onLogout, notificationCount = 0, onOpenNotifications, children }) => {
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -100,6 +122,7 @@ export const PortalShell: React.FC<PortalShellProps> = ({ t, lang, onChangeLang,
             </div>
           </header>
 
+          <OfflineSyncBar t={t} />
           <main className="adp-content" id="adp-main">{children}</main>
 
           <footer className="adp-footer">

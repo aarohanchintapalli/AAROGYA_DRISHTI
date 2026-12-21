@@ -197,6 +197,10 @@ export class SyncService {
             originalAddressText: payload.originalAddressText || payload.address || 'Near Primary Health Centre, Paderu',
             hospitalId: workerPatientScope?.hospitalId || actor.hospitalId || payload.hospitalId || 'hosp_paderu_01',
             registeredBy: actor.userId,
+            // Optional details captured offline by the ASHA form (no Aadhaar data is ever queued: Invariant 5).
+            ...(typeof payload.phone === 'string' && /^[6-9]\d{9}$/.test(payload.phone) ? { phone: payload.phone } : {}),
+            ...(typeof payload.guardianName === 'string' && payload.guardianName.trim() ? { guardianName: payload.guardianName.trim().slice(0, 120) } : {}),
+            ...(typeof payload.pincode === 'string' && /^[1-9]\d{5}$/.test(payload.pincode) ? { pincode: payload.pincode } : {}),
             registeredAt: new Date(),
             clientMutationId,
             simulation: true,

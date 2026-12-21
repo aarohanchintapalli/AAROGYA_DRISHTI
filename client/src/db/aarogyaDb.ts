@@ -107,6 +107,52 @@ export interface EncryptedQueueItem {
   syncedAt?: number;
 }
 
+/** Last good copy of a read-only API response, so screens still open without internet. Cleared on logout. */
+export interface CachedApiResponse {
+  key: string;
+  data: unknown;
+  savedAt: number;
+}
+
+/**
+ * A screening taken without internet. The photo is AES-GCM encrypted (same scheme as the offline queue) and is
+ * uploaded to POST /api/ai/analyze with the same clientId when the connection returns, so a retry never duplicates.
+ */
+export interface ScreeningOutboxItem {
+  id?: number;
+  clientId: string;
+  patientId?: string;
+  /** Set when the patient was registered offline too; resolved to patientId after the registration syncs. */
+  pendingPatientMutationId?: string;
+  language: string;
+  patientLabel?: string;
+  consent?: { purpose: string; language: string; witnessName?: string; recorded?: boolean };
+  photo: { ciphertext: string; iv: string; salt: string; mimeType: string } | null;
+  localResult?: unknown;
+  status: 'pending' | 'uploading' | 'synced' | 'failed';
+  attempts: number;
+  lastError?: string;
+  screeningId?: string;
+  createdAt: number;
+  syncedAt?: number;
+}
+
+/** A patient/doctor/admin action made without internet, replayed with the same mutation ID when back online. */
+export interface RequestOutboxItem {
+  id?: number;
+  mutationKey: string;
+  method: string;
+  path: string;
+  label: string;
+  body: { ciphertext: string; iv: string; salt: string };
+  userId: string;
+  status: 'pending' | 'synced' | 'failed';
+  attempts: number;
+  lastError?: string;
+  createdAt: number;
+  syncedAt?: number;
+}
+
 export class AarogyaDatabase extends Dexie {
   screenings!: Table<OfflineScreening, number>;
   syncQueue!: Table<SyncQueueItem, number>;
@@ -114,6 +160,9 @@ export class AarogyaDatabase extends Dexie {
   workerScopes!: Table<CachedWorkerScope, string>;
   encryptedQueue!: Table<EncryptedQueueItem, number>;
   offlineAiScreenings!: Table<OfflineAiScreening, number>;
+  apiCache!: Table<CachedApiResponse, string>;
+  screeningOutbox!: Table<ScreeningOutboxItem, number>;
+  requestOutbox!: Table<RequestOutboxItem, number>;
 
   constructor() {
     super('AarogyaDrishtiSimulationDB');
@@ -148,6 +197,25 @@ export class AarogyaDatabase extends Dexie {
       workerScopes: 'workerId, cachedAt',
       encryptedQueue: '++id, clientMutationId, type, status, createdAt',
       offlineAiScreenings: '++id, clientId, patientId, syncStatus, createdAt',
+    });    this.version(6).stores({
+      screenings: '++id, patientDemoId, campId, syncStatus, createdAt',
+      syncQueue: '++id, action, retryCount, createdAt',
+      camps: 'campId, panchayat, targetDate, active',
+      workerScopes: 'workerId, cachedAt',
+      encryptedQueue: '++id, clientMutationId, type, status, createdAt',
+      offlineAiScreenings: '++id, clientId, patientId, syncStatus, createdAt',
+      apiCache: 'key, savedAt',
+      screeningOutbox: '++id, &clientId, status, createdAt',
+    });    this.version(7).stores({
+      screenings: '++id, patientDemoId, campId, syncStatus, createdAt',
+      syncQueue: '++id, action, retryCount, createdAt',
+      camps: 'campId, panchayat, targetDate, active',
+      workerScopes: 'workerId, cachedAt',
+      encryptedQueue: '++id, clientMutationId, type, status, createdAt',
+      offlineAiScreenings: '++id, clientId, patientId, syncStatus, createdAt',
+      apiCache: 'key, savedAt',
+      screeningOutbox: '++id, &clientId, status, createdAt',
+      requestOutbox: '++id, &mutationKey, status, createdAt',
     });
   }
 
@@ -155,7 +223,10 @@ export class AarogyaDatabase extends Dexie {
    * Completely wipes offline queues and local caches on logout or device revocation.
    */
   async clearAllOfflineData(): Promise<void> {
-    await this.transaction('rw', [this.screenings, this.syncQueue, this.workerScopes, this.encryptedQueue, this.offlineAiScreenings], async () => {
+    await this.transaction('rw', [this.screenings, this.syncQueue, this.workerScopes, this.encryptedQueue, this.offlineAiScreenings, this.apiCache, this.screeningOutbox, this.requestOutbox], async () => {
+      await this.requestOutbox.clear();
+      await this.apiCache.clear();
+      await this.screeningOutbox.clear();
       await this.encryptedQueue.clear();
       await this.screenings.clear();
       await this.syncQueue.clear();

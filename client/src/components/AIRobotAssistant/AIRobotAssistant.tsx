@@ -14,6 +14,22 @@ import {
   VoiceLanguageCode,
 } from './safetyMessages';
 import './assistant.css';
+import { DrishtiScreening } from './DrishtiScreening';
+import { useWakeWord } from './useWakeWord';
+import { makeT } from '../../portal/lib';
+
+/** "Open camera", "take a photo", "check my mouth" in English, Telugu and Hindi. */
+const CAMERA_COMMAND = /(open|start|turn on)\s+(the\s+)?camera|take\s+(a\s+)?(photo|picture)|scan\s+(my\s+)?mouth|check\s+my\s+mouth|కెమెరా|ఫోటో\s*తీ|నోరు\s*చెక్|कैमरा|फ़?ोटो\s*(लो|लें|खींच)|मुँह\s*(की)?\s*जाँच/i;
+const WAKE_KEY = 'aarogya_drishti_wake';
+
+function dataUrlToBlob(dataUrl: string): Blob {
+  const [meta, base64] = dataUrl.split(',');
+  const mime = /data:([^;]+)/.exec(meta)?.[1] || 'image/jpeg';
+  const bytes = atob(base64 || '');
+  const buffer = new Uint8Array(bytes.length);
+  for (let i = 0; i < bytes.length; i += 1) buffer[i] = bytes.charCodeAt(i);
+  return new Blob([buffer], { type: mime });
+}
 
 export interface AIRobotAssistantProps {
   currentLang: LanguageCode;
@@ -93,6 +109,9 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
   const [isVoiceConversationActive, setIsVoiceConversationActive] = useState<boolean>(false);
   const [showTextView, setShowTextView] = useState<boolean>(false);
   const [femaleVoiceInfo, setFemaleVoiceInfo] = useState<FemaleVoiceInfo | null>(null);
+  const [screening, setScreening] = useState<{ photo?: Blob } | null>(null);
+  const [wakeEnabled, setWakeEnabled] = useState<boolean>(() => { try { return localStorage.getItem(WAKE_KEY) === 'on'; } catch { return false; } });
+  const tr = makeT(currentLang);
 
   // Initialize Welcome Message in the active language
   const [messages, setMessages] = useState<ChatMessage[]>(() => [
@@ -159,6 +178,22 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
   const handleUserQuery = useCallback(
     async (text: string, imageBase64?: string) => {
       if ((!text.trim() && !imageBase64) || isThinking) return;
+
+      // A photo or "open camera" goes through the saved screening flow (patients only; others are guided).
+      if (imageBase64 || CAMERA_COMMAND.test(text)) {
+        const reply: ChatMessage = {
+          id: `asst-camera-${Date.now()}`,
+          sender: 'assistant',
+          text: tr(imageBase64 ? 'drishti.photoReceived' : 'drishti.openingCamera'),
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          language: currentLangRef.current,
+        };
+        setMessages((prev) => [...prev, { id: `user-${Date.now()}`, sender: 'user', text: text.trim() || tr('drishti.photoAttached'), timestamp: reply.timestamp, language: currentLangRef.current, imageUrl: imageBase64 }, reply]);
+        voiceEngineRef.current?.stopListening();
+        if (!isMuted) voiceEngineRef.current?.speakFemale(reply.text, currentLangRef.current);
+        setScreening({ photo: imageBase64 ? dataUrlToBlob(imageBase64) : undefined });
+        return;
+      }
 
       // 1. Language detection if in auto mode
       const activeQueryLang = handleInputTextDetection(text);
@@ -280,6 +315,8 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
   const isMutedRef = useRef(isMuted);
   isMutedRef.current = isMuted;
   const isContinuousConversationRef = useRef(isContinuousConversation);
+  // Set by the wake word: listen once right after Drishti finishes the spoken greeting.
+  const listenAfterSpeechRef = useRef(false);
   isContinuousConversationRef.current = isContinuousConversation;
 
   // Keep the recognizer alive across renders so incoming messages do not reset the mic.
@@ -324,7 +361,8 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
         setRobotState('idle');
       },
       onContinuousCycleReady: (lang) => {
-        if (isContinuousConversationRef.current) {
+        if (isContinuousConversationRef.current || listenAfterSpeechRef.current) {
+          listenAfterSpeechRef.current = false;
           voiceEngineRef.current?.startListening(lang);
         }
       },
@@ -334,7 +372,8 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
         setIsSpeakingPaused(false);
         setSpeakingMessageId(null);
         setRobotState('error');
-        setVoiceErrorMessage(errMsg);
+        const t2 = makeT(currentLangRef.current);
+        setVoiceErrorMessage(/silence|no speech/i.test(errMsg) ? t2('drishti.noSpeech') : /not supported/i.test(errMsg) ? t2('drishti.voiceUnsupported') : /permission|not-allowed|denied/i.test(errMsg) ? t2('drishti.micPermission') : errMsg);
         setTimeout(() => {
           setRobotState((prev) => (prev === 'error' ? 'idle' : prev));
         }, 4000);
@@ -445,6 +484,27 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
     voiceEngineRef.current?.enableContinuousConversation(true);
     voiceEngineRef.current?.startListening(currentLang);
   }, [currentLang]);
+
+  // "Hey Drishti" / "Hello Drishti": open the assistant, greet in the user's language and listen for the request.
+  useWakeWord({
+    enabled: wakeEnabled,
+    paused: isListening || isSpeaking || isThinking || Boolean(screening),
+    lang: currentLang,
+    onWake: () => {
+      if (!isOpen) onClose(); // the parent's onClose toggles the panel open
+      setIsMinimized(false);
+      const greeting = makeT(currentLangRef.current)('drishti.wakeGreeting');
+      setMessages((prev) => [...prev, { id: `asst-wake-${Date.now()}`, sender: 'assistant', text: greeting, timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), language: currentLangRef.current }]);
+      if (isMuted) { voiceEngineRef.current?.startListening(currentLangRef.current); return; }
+      listenAfterSpeechRef.current = true;
+      voiceEngineRef.current?.enableContinuousConversation(true);
+      voiceEngineRef.current?.speakFemale(greeting, currentLangRef.current);
+    },
+    onUnavailable: (reason) => {
+      setWakeEnabled(false);
+      setVoiceErrorMessage(tr(reason === 'permission' ? 'drishti.micPermission' : 'drishti.voiceUnsupported'));
+    },
+  });
 
   // Automatically speak welcome guidance (Steps 1, 2, 3) in the active language
   const autoSpeakWelcomeGuidance = useCallback(() => {
@@ -609,7 +669,12 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
       {/* Expandable Chat Panel */}
       {isOpen && !isMinimized && (
         <AssistantChatPanel
-          messages={messages}
+          messages={messages.map((m) => m.id === 'welcome-msg'
+            ? { ...m, text: SUPPORTED_LANGUAGES[currentLang]?.sampleGreeting || m.text, language: currentLang, suggestedActions: SUPPORTED_LANGUAGES[currentLang]?.suggestedQuestions || m.suggestedActions }
+            : m)}
+          wakeEnabled={wakeEnabled}
+          onToggleWake={() => setWakeEnabled((value) => { try { localStorage.setItem(WAKE_KEY, value ? 'off' : 'on'); } catch { /* ignore */ } return !value; })}
+          onOpenScreening={() => setScreening({})}
           robotState={effectiveRobotState}
           currentLang={currentLang}
           langMode={langMode}
@@ -675,6 +740,17 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
           isContinuousConversation={isContinuousConversation}
           onToggleContinuousConversation={handleToggleContinuousConversation}
           statusText={currentStatusText}
+        />
+      )}
+
+      {screening && (
+        <DrishtiScreening
+          lang={currentLang}
+          user={currentUser}
+          initialPhoto={screening.photo}
+          onClose={() => setScreening(null)}
+          onNavigate={(hash) => { window.location.hash = hash; }}
+          speak={(text) => { if (!isMuted && text) { voiceEngineRef.current?.stopSpeaking(); voiceEngineRef.current?.speakFemale(text, currentLang); } }}
         />
       )}
 

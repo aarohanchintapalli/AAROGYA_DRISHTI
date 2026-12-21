@@ -1,10 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { LanguageCode } from '../../i18n';
 import { db } from '../../db/aarogyaDb';
-import { enqueueOfflinePatient, syncOfflineQueue } from '../../offline/cryptoQueue';
+import { enqueueOfflinePatient, listPendingPatients } from '../../offline/cryptoQueue';
+import { getSyncStatus, runSync, SyncStatus } from '../../offline/autoSync';
+import { listOutbox } from '../../offline/screeningOutbox';
+import type { ScreeningOutboxItem } from '../../db/aarogyaDb';
 import { Card, Empty, Notice, PageHeader, PortalNavItem, PortalShell, Skeleton, StatusPill } from '../PortalShell';
 import { Icon } from '../icons';
-import { accessToken, api, fmtDate, fmtDateTime, initials, makeT, newMutationId, Translate, useApi } from '../lib';
+import { api, fmtDate, fmtDateTime, initials, makeT, newMutationId, Translate, useApi, isNetworkError, OFFLINE_MESSAGE } from '../lib';
 import { NotificationsPage } from '../SharedPages';
 import { ScreeningPage } from '../patient/ScreeningPage';
 import { extractIdentityFromImages, prepareIdentityOcr } from '../../services/localIdentityOcr';
@@ -258,7 +261,7 @@ const RegisterPage: React.FC<{ t: Translate; user: any; onQueued: () => void }> 
       const result = await api<{ patient: { patientId: string }; duplicateReview?: { flagged: boolean } }>('/api/v1/patients', { method: 'POST', body: JSON.stringify(payload()) });
       setDone({ kind: 'online', patientId: result.patient.patientId, duplicate: Boolean(result.duplicateReview?.flagged) });
     } catch (e: any) {
-      if (e?.status === undefined) {
+      if (isNetworkError(e)) {
         // Connection lost: keep the same mutation ID so the queued copy can never create a duplicate.
         try { await saveOffline(); return; } catch { /* fall through */ }
       }
@@ -416,51 +419,79 @@ const PatientDetail: React.FC<{ t: Translate; lang: LanguageCode; patientId: str
 
 /* ---------- Screening: choose patient → consent → photo ---------- */
 const ScreenPage: React.FC<{ t: Translate; lang: LanguageCode; patientId?: string }> = ({ t, lang, patientId }) => {
+  const pendingPatient = patientId?.startsWith('pending:');
   const patients = useApi<{ patients: PatientRow[] }>(patientId ? null : '/api/v1/patients', [patientId]);
-  const consent = useApi<{ hasValidConsent: boolean }>(patientId ? `/api/v1/consent/verify?patientId=${encodeURIComponent(patientId)}&purpose=screening_ai_analysis` : null, [patientId]);
+  const consent = useApi<{ hasValidConsent: boolean }>(patientId && !pendingPatient ? `/api/v1/consent/verify?patientId=${encodeURIComponent(patientId)}&purpose=screening_ai_analysis` : null, [patientId]);
+  const [offlinePatients, setOfflinePatients] = useState<Awaited<ReturnType<typeof listPendingPatients>>>([]);
+  const [offlineConsent, setOfflineConsent] = useState<ScreeningOutboxItem['consent']>();
   const [witness, setWitness] = useState('');
   const [agreed, setAgreed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
+  useEffect(() => { void listPendingPatients().then(setOfflinePatients).catch(() => setOfflinePatients([])); }, [patientId]);
 
   if (!patientId) {
     const q = search.trim().toLowerCase();
     const items = (patients.data?.patients || []).filter((p) => !q || `${p.fullName} ${p.patientId} ${p.villageName}`.toLowerCase().includes(q));
+    const waiting = offlinePatients.filter((p) => !q || `${p.fullName} ${p.villageName || ''}`.toLowerCase().includes(q));
     return (
       <>
         <PageHeader title={t('asha.screenTitle')} subtitle={t('asha.screenChoose')} />
         <Card><label className="adp-field"><span className="sr-only">{t('asha.search')}</span><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t('asha.search')} /></label></Card>
         <Card>
-          {patients.loading ? <Skeleton rows={4} /> : patients.error ? <Notice tone="error">{patients.error}</Notice> : !items.length ? <Empty icon="users" action={<button type="button" className="adp-btn adp-btn-primary adp-btn-sm" onClick={() => go('register')}>{t('asha.quickRegister')}</button>}>{t('asha.noPatients')}</Empty> : (
-            <div className="adp-list">
-              {items.map((p) => (
-                <button key={p.patientId} type="button" className="adp-quick-item" onClick={() => go(`screen?id=${encodeURIComponent(p.patientId)}`)}>
-                  <span className="adp-appt-avatar" aria-hidden="true">{initials(p.fullName)}</span>
-                  <span style={{ flex: 1, minWidth: 0 }}><strong>{p.fullName}</strong><small>{p.patientId} · {p.villageName}</small></span>
-                  <Icon.camera size={18} />
-                </button>
-              ))}
-            </div>
+          {patients.loading ? <Skeleton rows={4} /> : (
+            <>
+              {patients.error && !waiting.length && <Notice tone="error">{patients.error}</Notice>}
+              {!items.length && !waiting.length ? (!patients.error && <Empty icon="users" action={<button type="button" className="adp-btn adp-btn-primary adp-btn-sm" onClick={() => go('register')}>{t('asha.quickRegister')}</button>}>{t('asha.noPatients')}</Empty>) : (
+                <div className="adp-list">
+                  {waiting.map((p) => (
+                    <button key={p.mutationId} type="button" className="adp-quick-item" onClick={() => go(`screen?id=${encodeURIComponent(`pending:${p.mutationId}`)}`)}>
+                      <span className="adp-appt-avatar" aria-hidden="true">{initials(p.fullName)}</span>
+                      <span style={{ flex: 1, minWidth: 0 }}><strong>{p.fullName}</strong><small>{t('asha.waitingSync')}{p.villageName ? ` · ${p.villageName}` : ''}</small></span>
+                      <StatusPill tone="amber">{t('asha.queue_pending')}</StatusPill>
+                    </button>
+                  ))}
+                  {items.map((p) => (
+                    <button key={p.patientId} type="button" className="adp-quick-item" onClick={() => go(`screen?id=${encodeURIComponent(p.patientId)}`)}>
+                      <span className="adp-appt-avatar" aria-hidden="true">{initials(p.fullName)}</span>
+                      <span style={{ flex: 1, minWidth: 0 }}><strong>{p.fullName}</strong><small>{p.patientId} · {p.villageName}</small></span>
+                      <Icon.camera size={18} />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
           )}
         </Card>
       </>
     );
   }
 
+  const consentRecord = { purpose: 'screening_ai_analysis', language: lang, ...(witness.trim() ? { witnessName: witness.trim() } : {}) };
   const recordConsent = async () => {
     setBusy(true); setError('');
     try {
-      await api('/api/v1/consent', { method: 'POST', body: JSON.stringify({ patientId, purpose: 'screening_ai_analysis', language: lang, ...(witness.trim() ? { witnessName: witness.trim() } : {}) }) });
+      if (pendingPatient || !navigator.onLine) { setOfflineConsent(consentRecord); return; }
+      await api('/api/v1/consent', { method: 'POST', body: JSON.stringify({ patientId, ...consentRecord }) });
       await consent.reload();
-    } catch (e) { setError(e instanceof Error ? e.message : t('common.error')); } finally { setBusy(false); }
+    } catch (e) {
+      // No internet: keep the consent on this phone; it is saved on the server before the screening uploads.
+      if (isNetworkError(e)) setOfflineConsent(consentRecord);
+      else setError(e instanceof Error ? e.message : t('common.error'));
+    } finally { setBusy(false); }
   };
 
+  const pendingInfo = pendingPatient ? offlinePatients.find((p) => `pending:${p.mutationId}` === patientId) : undefined;
+  // The consent check itself could not reach the server: record consent on the phone instead.
+  const offlineConsentCheck = Boolean(consent.error) && (consent.error === OFFLINE_MESSAGE || !navigator.onLine);
+  const needsConsent = !offlineConsent && (pendingPatient || offlineConsentCheck || !consent.data?.hasValidConsent);
   return (
     <>
       <button type="button" className="adp-link" onClick={() => go('screen')}>← {t('asha.changePatient')}</button>
-      <Notice>{t('asha.screeningFor', { id: patientId })}</Notice>
-      {consent.loading ? <Skeleton rows={2} /> : consent.error ? <Notice tone="error">{consent.error}</Notice> : !consent.data?.hasValidConsent ? (
+      <Notice>{t('asha.screeningFor', { id: pendingInfo ? `${pendingInfo.fullName} (${t('asha.waitingSync')})` : patientId })}</Notice>
+      {offlineConsent && <Notice tone="warn">{t('asha.consentOffline')}</Notice>}
+      {consent.loading && !pendingPatient ? <Skeleton rows={2} /> : consent.error && !offlineConsentCheck && !offlineConsent ? <Notice tone="error">{consent.error}</Notice> : needsConsent ? (
         <Card title={t('asha.consentTitle')} icon="shield">
           <p style={{ marginBottom: 12 }}>{t('asha.consentBody')}</p>
           <label className="adp-field">{t('asha.witness')}<input value={witness} onChange={(e) => setWitness(e.target.value)} maxLength={120} /></label>
@@ -469,7 +500,7 @@ const ScreenPage: React.FC<{ t: Translate; lang: LanguageCode; patientId?: strin
           <button type="button" className="adp-btn adp-btn-primary" style={{ marginTop: 12 }} disabled={!agreed || busy} onClick={() => void recordConsent()}><Icon.shield size={18} />{busy ? t('common.loading') : t('asha.consentSave')}</button>
         </Card>
       ) : (
-        <ScreeningPage t={t} lang={lang} patientId={patientId} onOpenResult={(id) => go(`result?id=${encodeURIComponent(id)}`)} onBook={() => undefined} />
+        <ScreeningPage t={t} lang={lang} patientId={patientId} pendingConsent={offlineConsent} patientLabel={pendingInfo?.fullName} onOpenResult={(id) => go(`result?id=${encodeURIComponent(id)}`)} onBook={() => undefined} />
       )}
     </>
   );
@@ -478,7 +509,7 @@ const ScreenPage: React.FC<{ t: Translate; lang: LanguageCode; patientId?: strin
 /* ---------- Result (worker-safe summary) ---------- */
 interface WorkerSummary { screeningId: string; createdAt: string; riskLevel: Risk; summary: string | null; findingTypeLabel: string | null; nextStep: { text: string; withinDays: number; suggestedDoctorType: string | null; facility: string | null }; clinicianReview: { status: string }; disclaimer: string }
 const ResultPage: React.FC<{ t: Translate; lang: LanguageCode; screeningId: string }> = ({ t, lang, screeningId }) => {
-  const { data, error, loading } = useApi<WorkerSummary>(`/api/ai/screenings/${encodeURIComponent(screeningId)}/summary`, [screeningId]);
+  const { data, error, loading } = useApi<WorkerSummary>(`/api/ai/screenings/${encodeURIComponent(screeningId)}/summary?lang=${lang}`, [screeningId, lang]);
   return (
     <>
       <button type="button" className="adp-link" onClick={() => window.history.back()}>← {t('common.back')}</button>
@@ -549,27 +580,46 @@ const ActivityPage: React.FC<{ t: Translate; lang: LanguageCode }> = ({ t, lang 
 /* ---------- Offline queue ---------- */
 const OfflinePage: React.FC<{ t: Translate; lang: LanguageCode; onChanged: () => void }> = ({ t, lang, onChanged }) => {
   const [items, setItems] = useState<Array<{ clientMutationId: string; type: string; status: string; createdAt?: number; lastError?: string }>>([]);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
-  const load = async () => { try { setItems(await db.encryptedQueue.orderBy('createdAt').reverse().toArray() as any); } catch { setItems([]); } };
-  useEffect(() => { void load(); }, []);
-  const pending = items.filter((i) => ['pending', 'failed'].includes(i.status));
-  const sync = async () => {
-    setBusy(true); setMessage(null);
-    try {
-      const result = await syncOfflineQueue(accessToken());
-      setMessage({ tone: 'success', text: t('asha.syncDone', { n: Number(result?.syncedCount ?? 0) }) });
-    } catch (e) { setMessage({ tone: 'error', text: e instanceof Error ? e.message : t('common.error') }); }
-    finally { setBusy(false); await load(); onChanged(); }
+  const [screenings, setScreenings] = useState<ScreeningOutboxItem[]>([]);
+  const [sync, setSync] = useState<SyncStatus>(getSyncStatus());
+  const [online, setOnline] = useState(navigator.onLine);
+  const load = async () => {
+    try { setItems(await db.encryptedQueue.orderBy('createdAt').reverse().toArray() as any); } catch { setItems([]); }
+    try { setScreenings(await listOutbox()); } catch { setScreenings([]); }
   };
+  useEffect(() => {
+    void load();
+    const onStatus = (event: Event) => { setSync((event as CustomEvent<SyncStatus>).detail); void load(); };
+    const onSynced = () => onChanged();
+    const onNet = () => setOnline(navigator.onLine);
+    window.addEventListener('aarogya:sync-status', onStatus);
+    window.addEventListener('aarogya:synced', onSynced);
+    window.addEventListener('online', onNet); window.addEventListener('offline', onNet);
+    return () => {
+      window.removeEventListener('aarogya:sync-status', onStatus); window.removeEventListener('aarogya:synced', onSynced);
+      window.removeEventListener('online', onNet); window.removeEventListener('offline', onNet);
+    };
+  }, []);
+  const pending = items.filter((i) => ['pending', 'failed'].includes(i.status)).length + screenings.filter((i) => i.status !== 'synced').length;
   return (
     <>
-      <PageHeader title={t('asha.offlineTitle')} subtitle={t('asha.offlineIntro')} action={<button type="button" className="adp-btn adp-btn-primary" disabled={busy || !pending.length || !navigator.onLine} onClick={() => void sync()}><Icon.repeat size={18} />{busy ? t('common.loading') : t('asha.syncNow')}</button>} />
-      {!navigator.onLine && <Notice tone="warn">{t('asha.offlineNow')}</Notice>}
-      {message && <Notice tone={message.tone}>{message.text}</Notice>}
-      <Card title={t('asha.queueItems', { n: pending.length })} icon="shield">
-        {!items.length ? <Empty icon="check">{t('asha.queueEmpty')}</Empty> : (
+      <PageHeader title={t('asha.offlineTitle')} subtitle={t('asha.autoSyncIntro')} action={<button type="button" className="adp-btn adp-btn-primary" disabled={sync.running || !pending || !online} onClick={() => void runSync()}><Icon.repeat size={18} />{sync.running ? t('asha.syncing') : t('asha.syncNow')}</button>} />
+      {!online ? <Notice tone="warn">{t('asha.offlineNow')}</Notice> : sync.running ? <Notice>{t('asha.syncing')}</Notice> : sync.error ? <Notice tone="error">{sync.error}</Notice> : sync.lastRunAt ? <Notice tone="success">{t('asha.lastSync', { time: fmtDateTime(new Date(sync.lastRunAt), lang), n: sync.lastSynced })}</Notice> : null}
+      <Card title={t('asha.queueItems', { n: pending })} icon="shield">
+        {!items.length && !screenings.length ? <Empty icon="check">{t('asha.queueEmpty')}</Empty> : (
           <div className="adp-list">
+            {screenings.map((item) => (
+              <div key={item.clientId} className="adp-mini-row">
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <strong>{t('asha.queueScreening')}{item.patientLabel ? ` · ${item.patientLabel}` : item.patientId ? ` · ${item.patientId}` : ''}</strong>
+                  <small>{fmtDateTime(new Date(item.createdAt), lang)}{item.status === 'synced' && item.screeningId ? ` · ${item.screeningId}` : ''}{!item.patientId && item.pendingPatientMutationId ? ` · ${t('asha.waitingPatientSync')}` : ''}{item.lastError ? ` · ${item.lastError}` : ''}</small>
+                </div>
+                {item.status === 'synced' && item.screeningId
+                  ? <button type="button" className="adp-btn adp-btn-ghost adp-btn-sm" onClick={() => go(`result?id=${encodeURIComponent(item.screeningId!)}`)}>{t('asha.openResult')}</button>
+                  : null}
+                <StatusPill tone={item.status === 'synced' ? 'green' : item.status === 'failed' ? 'red' : 'amber'}>{t(`asha.queue_${['synced', 'failed'].includes(item.status) ? item.status : 'pending'}`)}</StatusPill>
+              </div>
+            ))}
             {items.map((item) => (
               <div key={item.clientMutationId} className="adp-mini-row">
                 <div style={{ flex: 1, minWidth: 0 }}>

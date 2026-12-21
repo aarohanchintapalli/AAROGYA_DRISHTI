@@ -2,7 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { LanguageCode } from '../../i18n';
 import { Card, Empty, Notice, PageHeader, Skeleton, StatusPill } from '../PortalShell';
 import { Icon } from '../icons';
-import { accessToken, api, fmtDateTime, newMutationId, Translate, useApi } from '../lib';
+import { accessToken, api, fmtDateTime, isNetworkError, newMutationId, Translate, useApi } from '../lib';
+import { OfflineScreeningResult, runOfflineScreening } from '../../services/aiEngineService';
+import { queueOfflineScreening } from '../../offline/screeningOutbox';
+import type { ScreeningOutboxItem } from '../../db/aarogyaDb';
 
 export interface ModelCard {
   validated: boolean; disclaimer: string;
@@ -378,7 +381,7 @@ export const ScreeningResultView: React.FC<{ t: Translate; lang: LanguageCode; s
 
 /* ---------- Result loader page ---------- */
 export const ScreeningResultPage: React.FC<{ t: Translate; lang: LanguageCode; screeningId: string; onBook: () => void; onBack: () => void; onOpenResult: (id: string) => void }> = ({ t, lang, screeningId, onBook, onBack, onOpenResult }) => {
-  const { data, error, loading, reload } = useApi<ScreeningSummary>(`/api/ai/screenings/${encodeURIComponent(screeningId)}/summary`, [screeningId]);
+  const { data, error, loading, reload } = useApi<ScreeningSummary>(`/api/ai/screenings/${encodeURIComponent(screeningId)}/summary?lang=${lang}`, [screeningId, lang]);
   return (
     <>
       <button type="button" className="adp-link" onClick={onBack}>← {t('common.back')}</button>
@@ -413,7 +416,58 @@ export const ScreeningHistory: React.FC<{ t: Translate; lang: LanguageCode; pati
 };
 
 /* ---------- Upload + analyse ---------- */
-export const ScreeningPage: React.FC<{ t: Translate; lang: LanguageCode; patientId?: string; onOpenResult: (id: string) => void; onBook: () => void }> = ({ t, lang, patientId, onOpenResult }) => {
+/* ---------- Result taken without internet (on-device models; full analysis follows after sync) ---------- */
+export const OfflineScreeningResultView: React.FC<{ t: Translate; result: OfflineScreeningResult; onAnother: () => void }> = ({ t, result, onAnother }) => {
+  const level = result.riskLevel;
+  const levelIndex = ['low', 'moderate', 'high'].indexOf(level);
+  return (
+    <Card>
+      <div className="adp-result-head">
+        <div><h2 style={{ fontSize: '1.3rem' }}>{t('result.offlineTitle')}</h2><p className="adp-muted">{t('result.offlineSaved')}</p></div>
+        <span className="adp-tag-demo"><Icon.alert size={14} />{t('common.demoAi')}</span>
+      </div>
+      <Notice tone="warn">{t('result.offlineNote')}</Notice>
+      <div className={`adp-severity adp-severity-${level}`} style={{ marginTop: 12 }}>
+        <div className="adp-severity-top">
+          <div><small>{t('result.severity')}</small><strong>{t(`result.${level}`)}</strong></div>
+          <p style={{ maxWidth: 420, color: 'var(--adp-text-2)', fontWeight: 600 }}>{t(`result.${level}Hint`)}</p>
+        </div>
+        <div className="adp-meter" aria-hidden="true">{[0, 1, 2].map((index) => <span key={index} className={index <= levelIndex ? `on-${level}` : ''} />)}</div>
+      </div>
+      {result.lesion && (
+        <div className="adp-stack" style={{ marginTop: 12 }}>
+          <small className="adp-stack-label">{t('result.trainedTitle')}</small>
+          <strong>{t(`result.group_${result.lesion.group}`)}</strong>
+          {result.lesion.breakdown.map((row) => (
+            <div key={row.group} className="adp-score">
+              <span>{t(`result.group_${row.group}`)}</span>
+              <span className="adp-bar-row"><Bar value={row.probability} tone={GROUP_TONE[row.group]} /><b>{pct(row.probability)}</b></span>
+            </div>
+          ))}
+        </div>
+      )}
+      {result.dental.some((d) => d.flagged) && (
+        <div className="adp-stack" style={{ marginTop: 12 }}>
+          <small className="adp-stack-label">{t('result.dentalTitle')}</small>
+          {result.dental.filter((d) => d.flagged).map((d) => <span key={d.finding}>{t(`result.dental_${d.finding}`)}</span>)}
+        </div>
+      )}
+      {!result.imageQuality.ok && <Notice tone="warn">{t('result.offlineQuality')}</Notice>}
+      <button type="button" className="adp-btn adp-btn-outline" style={{ marginTop: 14 }} onClick={onAnother}><Icon.camera size={18} />{t('result.offlineAnother')}</button>
+      <p className="adp-disclaimer"><Icon.alert size={18} />{t('result.disclaimer')}</p>
+    </Card>
+  );
+};
+
+export const ScreeningPage: React.FC<{
+  t: Translate; lang: LanguageCode; patientId?: string; onOpenResult: (id: string) => void; onBook: () => void;
+  /** Consent recorded on this phone while offline; it is saved on the server before the screening uploads. */
+  pendingConsent?: ScreeningOutboxItem['consent'];
+  patientLabel?: string;
+}> = ({ t, lang, patientId, onOpenResult, pendingConsent, patientLabel }) => {
+  const [offlineResult, setOfflineResult] = useState<OfflineScreeningResult | null>(null);
+  // "pending:<mutationId>" = a patient registered offline whose server ID is not known yet.
+  const pendingPatientMutationId = patientId?.startsWith('pending:') ? patientId.slice(8) : undefined;
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState('');
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
@@ -522,7 +576,22 @@ export const ScreeningPage: React.FC<{ t: Translate; lang: LanguageCode; patient
     if (!file) { setError(t('screening.photoRequired')); return; }
     if (!patientId) { setError(t('common.error')); return; }
     setBusy(true); setError('');
+    const saveOffline = async () => {
+      const localResult = await runOfflineScreening(file);
+      await queueOfflineScreening({
+        clientId: clientId.current,
+        patientId: pendingPatientMutationId ? undefined : patientId,
+        pendingPatientMutationId,
+        patientLabel,
+        language: lang,
+        consent: pendingConsent,
+        photo: file,
+        localResult,
+      });
+      setOfflineResult(localResult);
+    };
     try {
+      if (!navigator.onLine || pendingPatientMutationId || pendingConsent) { await saveOffline(); return; }
       const form = new FormData();
       form.append('image', file, file.name || 'oral-photo.jpg');
       form.append('patientId', patientId);
@@ -532,9 +601,20 @@ export const ScreeningPage: React.FC<{ t: Translate; lang: LanguageCode; patient
       const result = await api<{ screeningId: string }>('/api/ai/analyze', { method: 'POST', body: form });
       onOpenResult(result.screeningId);
     } catch (e) {
-      setError(e instanceof Error ? e.message : t('common.error'));
+      if (isNetworkError(e)) {
+        try { await saveOffline(); } catch (offlineError) { setError(offlineError instanceof Error ? offlineError.message : t('common.error')); }
+      } else setError(e instanceof Error ? e.message : t('common.error'));
     } finally { setBusy(false); }
   };
+
+  if (offlineResult) {
+    return (
+      <>
+        <PageHeader title={t('screening.title')} subtitle={t('screening.intro')} />
+        <OfflineScreeningResultView t={t} result={offlineResult} onAnother={() => { setOfflineResult(null); removePhoto(); }} />
+      </>
+    );
+  }
 
   return (
     <>
@@ -609,7 +689,7 @@ export const ScreeningPage: React.FC<{ t: Translate; lang: LanguageCode; patient
         </div>
       </Card>
       <Card title={t('screening.history')} icon="history">
-        <ScreeningHistory t={t} lang={lang} patientId={patientId} onOpen={onOpenResult} limit={5} />
+        {pendingPatientMutationId ? <Empty>{t('result.offlinePendingPatient')}</Empty> : <ScreeningHistory t={t} lang={lang} patientId={patientId} onOpen={onOpenResult} limit={5} />}
       </Card>
     </>
   );

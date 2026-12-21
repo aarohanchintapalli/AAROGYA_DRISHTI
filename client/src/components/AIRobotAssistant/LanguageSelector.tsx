@@ -1,4 +1,6 @@
+import { LanguageCode } from '../../i18n';
 import React from 'react';
+import { makeT } from '../../portal/lib';
 
 export type AssistantLanguage = 'te' | 'hi' | 'en';
 export type SelectorMode = 'auto' | 'manual';
@@ -31,10 +33,10 @@ export const LanguageSelector: React.FC<LanguageSelectorProps> = ({
         aria-checked={isAuto}
         className={`lang-segmented-btn ${isAuto ? 'active auto-active' : ''}`}
         onClick={onSetAutoMode}
-        title="Auto Detect: Automatically recognizes spoken Telugu, Hindi, or English"
+        title={makeT(currentLang as LanguageCode)('drishti.autoDetectHint')}
       >
         <span className="lang-icon">🌐</span>
-        <span className="lang-txt">Auto Detect</span>
+        <span className="lang-txt">{makeT(currentLang as LanguageCode)('drishti.autoDetect')}</span>
       </button>
 
       {/* 2. Telugu Option */}

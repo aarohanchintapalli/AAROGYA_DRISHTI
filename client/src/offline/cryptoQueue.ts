@@ -197,8 +197,10 @@ export async function enqueueOfflineItem(
     }
   }
 
-  // Keep the mutation key itself in UUID v4 format for the sync-ledger invariant.
-  const clientMutationId = crypto.randomUUID();
+  // Keep the mutation key itself in UUID v4 format for the sync-ledger invariant. A caller that already sent this
+  // mutation online (and lost the response) passes its own ID, so the queued replay is recognised and never duplicates.
+  const provided = typeof payload.clientMutationId === 'string' ? payload.clientMutationId : '';
+  const clientMutationId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(provided) ? provided : crypto.randomUUID();
 
   const payloadWithMeta = {
     ...payload,
@@ -423,4 +425,17 @@ export async function syncOfflineQueue(
     }
     throw err;
   }
+}
+
+/** Patients registered on this phone that have not reached the server yet (decrypted only in memory, for the picker). */
+export async function listPendingPatients(passphrase = DEFAULT_LOCAL_SEED): Promise<Array<{ mutationId: string; fullName: string; villageName?: string; createdAt: number }>> {
+  const items = await db.encryptedQueue.where('status').anyOf(['pending', 'failed']).filter((item) => item.type === 'patient_registration').toArray();
+  const out: Array<{ mutationId: string; fullName: string; villageName?: string; createdAt: number }> = [];
+  for (const item of items) {
+    try {
+      const payload = await decryptPayload<{ fullName?: string; villageName?: string }>(item, passphrase);
+      out.push({ mutationId: item.clientMutationId, fullName: payload.fullName || '—', villageName: payload.villageName, createdAt: item.createdAt });
+    } catch { /* unreadable item: skipped */ }
+  }
+  return out;
 }
