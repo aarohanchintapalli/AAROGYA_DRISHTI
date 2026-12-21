@@ -10,6 +10,7 @@ import { logger } from '../../config/logger.js';
 import { AuditLog } from '../audit/auditModel.js';
 import { Otp, OtpPurpose } from './otpModel.js';
 import { sendOtpSms } from './smsService.js';
+import { DEMO_OTP_CODE, issueOtpCode } from '../../config/security.js';
 
 interface IOtpEntry {
   phone: string;
@@ -83,12 +84,10 @@ export class PatientOtpService {
       throw new Error(`Please wait ${waitTime} seconds before requesting a new OTP`);
     }
 
-    // Generate 6-digit OTP:
-    // If in production or MSG91_AUTH_KEY is configured, generate a random 6-digit code.
-    // Otherwise in local simulation demo mode, use standard 123456.
-    const otp = (process.env.NODE_ENV === 'production' || process.env.MSG91_AUTH_KEY)
-      ? String(Math.floor(100000 + Math.random() * 900000))
-      : '123456';
+    // Random 6-digit code when SMS delivery is configured; the demo code only where demo OTP is
+    // allowed (outside production or ALLOW_DEMO_OTP=true); otherwise 503 SMS_UNAVAILABLE.
+    const issued = issueOtpCode();
+    const otp = issued.code;
 
     const codeHash = hashOtp(otp);
     const expiresInSeconds = 300;
@@ -154,10 +153,10 @@ export class PatientOtpService {
       expiresInSeconds,
       cooldownSeconds: 60,
       purpose,
-      message: process.env.MSG91_AUTH_KEY
-        ? 'OTP sent successfully to your mobile number via SMS.'
-        : 'OTP sent successfully to your mobile number. (Demo code: 123456)',
-      demoOtpHint: process.env.MSG91_AUTH_KEY ? undefined : '123456',
+      message: issued.demo
+        ? `OTP sent successfully to your mobile number. (Demo code: ${DEMO_OTP_CODE})`
+        : 'OTP sent successfully to your mobile number via SMS.',
+      demoOtpHint: issued.demo ? DEMO_OTP_CODE : undefined,
     };
   }
 
@@ -206,7 +205,7 @@ export class PatientOtpService {
         }
 
         const inputHash = hashOtp(otp.trim());
-        if (inputHash !== otpDoc.codeHash && otp.trim() !== '123456') {
+        if (inputHash !== otpDoc.codeHash) {
           otpDoc.attempts += 1;
           await otpDoc.save().catch(() => {});
           throw new Error(`Invalid OTP code. ${5 - otpDoc.attempts} attempt(s) remaining.`);
@@ -239,7 +238,7 @@ export class PatientOtpService {
       }
 
       const inputHash = hashOtp(otp.trim());
-      if (inputHash !== entry.otpHash && otp.trim() !== '123456') {
+      if (inputHash !== entry.otpHash) {
         entry.attempts += 1;
         throw new Error(`Invalid OTP code. ${5 - entry.attempts} attempt(s) remaining.`);
       }
@@ -335,12 +334,18 @@ export class PatientOtpService {
 
       // 2. Locate or create linked User login record
       const patientUsername = `patient_${cleanPhone.slice(-10)}`;
+      // Only patient accounts: a staff account that shares the phone number must never be
+      // signed in through the patient OTP flow.
       user = await User.findOne({
+        role: 'patient',
         $or: [
           { username: patientUsername },
           { phone: cleanPhone },
         ],
       });
+      if (!user && await User.exists({ role: { $ne: 'patient' }, $or: [{ username: patientUsername }, { phone: cleanPhone }] })) {
+        throw Object.assign(new Error('This mobile number belongs to a staff account. Staff sign in with their login ID and password.'), { statusCode: 409, code: 'STAFF_ACCOUNT_PHONE' });
+      }
 
       if (!user) {
         user = await User.create({
@@ -489,8 +494,8 @@ export class PatientOtpService {
 
   /**
    * Processes scanned Aarogya Setu / ABHA QR code payload:
-   * Extracts demographic data and mobile number, registers or locates patient,
-   * dispatches verification OTP challenge.
+   * Reads the mobile number, locates the already-registered patient account and sends a
+   * LOGIN verification code. Unregistered numbers get 404 NOT_REGISTERED.
    */
   static async processAarogyaSetuScan(params: {
     qrPayload: string | Record<string, any>;
@@ -508,57 +513,36 @@ export class PatientOtpService {
           const qs = new URLSearchParams(params.qrPayload.slice(queryIdx + 1));
           parsed = Object.fromEntries(qs.entries());
         } else {
-          parsed = { abhaAddress: params.qrPayload, phone: '9876543210', name: 'Aarogya Setu User' };
+          parsed = { abhaAddress: params.qrPayload };
         }
       }
     } else {
       parsed = params.qrPayload;
     }
 
-    const phone = (parsed.phone || parsed.mobile || '9876543210').toString().replace(/[^0-9]/g, '');
-    const cleanPhone = phone.length >= 10 ? phone.slice(-10) : '9876543210';
-    const fullName = parsed.name || parsed.fullName || 'Aarogya Setu Verified Beneficiary';
-    const abhaNumber = parsed.abhaNumber || parsed.hid || `91-${Math.floor(1000 + Math.random() * 9000)}-${Math.floor(1000 + Math.random() * 9000)}-${Math.floor(1000 + Math.random() * 9000)}`;
-
-    let patientId = `PAT-SETU-${cleanPhone.slice(-4)}-101`;
-    if (mongoose.connection && mongoose.connection.readyState === 1) {
-      let patient = await Patient.findOne({
-        $or: [{ phone: cleanPhone }, { abhaNumber }],
-      });
-
-      if (!patient) {
-        patient = await Patient.create({
-          patientId: `PAT-SETU-${cleanPhone.slice(-4)}-${Math.floor(100 + Math.random() * 900)}`,
-          fullName,
-          gender: (parsed.gender || 'other').toLowerCase(),
-          ageEstimated: parsed.yob ? new Date().getFullYear() - Number(parsed.yob) : (parsed.age || 38),
-          phone: cleanPhone,
-          villageId: 'VILLAGE_PADERU_01',
-          villageName: parsed.villageName || 'Paderu Agency Settlement',
-          mandal: parsed.mandal || 'Paderu Agency',
-          district: 'Alluri Sitharama Raju',
-          originalAddressText: parsed.address || 'Near ITDA Health Outpost, Paderu',
-          hospitalId: parsed.hospitalId || 'HOSP-PAD-01',
-          registeredBy: 'aarogya_setu_qr_scan',
-          registrationMethod: 'scan',
-          consentObtained: true,
-          simulation: true,
-        });
-      }
-      patientId = patient.patientId;
+    // A scanned QR is untrusted input: it may only start a sign-in for a patient who has already
+    // registered with consent. It never creates patient records or picks a facility.
+    const phone = String(parsed?.phone || parsed?.mobile || '').replace(/[^0-9]/g, '').slice(-10);
+    if (!/^[6-9]\d{9}$/.test(phone)) {
+      throw Object.assign(new Error('The QR code does not contain a valid mobile number.'), { statusCode: 400, code: 'QR_PHONE_MISSING' });
+    }
+    const user: any = mongoose.connection && mongoose.connection.readyState === 1
+      ? await User.findOne({ role: 'patient', status: 'active', phone: { $in: [phone, `+91${phone}`] } }).select('patientId fullName').lean()
+      : null;
+    if (!user) {
+      throw Object.assign(new Error('No patient account is registered for this mobile number. Please register first.'), { statusCode: 404, code: 'NOT_REGISTERED' });
     }
 
-    const otpResult = await PatientOtpService.requestOtp(cleanPhone, params.ip || '127.0.0.1');
+    const otpResult = await PatientOtpService.requestOtp(phone, params.ip || '127.0.0.1', 'LOGIN');
 
     return {
       status: 'OTP_SENT_TO_LINKED_MOBILE',
-      patientId,
-      fullName,
-      maskedPhone: `XXXXXX${cleanPhone.slice(-4)}`,
-      abhaNumber: `XX-XXXX-XXXX-${abhaNumber.slice(-4)}`,
+      patientId: user.patientId,
+      fullName: user.fullName,
+      maskedPhone: `XXXXXX${phone.slice(-4)}`,
       otpDetails: otpResult,
       simulation: true,
-      message: 'Aarogya Setu profile recognized. Enter the 6-digit verification code dispatched to your registered phone (Demo: 123456).',
+      message: 'Patient account found. Enter the 6-digit verification code sent to the registered mobile number.',
     };
   }
 }

@@ -698,14 +698,24 @@ screeningRouter.get(
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const caseId = req.params.id;
-      const screeningCase = await ScreeningCase.findOne({ caseId });
+      const isPatient = req.user!.role === 'patient';
+
+      // Staff need screening:read and the same facility / assignment scope as GET /cases/:id
+      // (Invariant 7: Cross-Hospital Denial). Patients are checked for ownership below.
+      if (!isPatient && !(await hasCapability(req.user!, 'screening:read'))) {
+        res.envelopeError('FORBIDDEN', 'Access denied. Screening read permission is required.', undefined, 403);
+        return;
+      }
+      const screeningCase = isPatient
+        ? await ScreeningCase.findOne({ caseId })
+        : await ScreeningService.getAuthorizedCaseById(caseId, req.user!);
       if (!screeningCase) {
         res.envelopeError('CASE_NOT_FOUND', 'Screening case record not found', undefined, 404);
         return;
       }
 
       // If patient is requesting, verify ownership and ensure results are formally released
-      if (req.user!.role === 'patient') {
+      if (isPatient) {
         if (screeningCase.patientId !== req.user!.id && screeningCase.patientId !== (req.user as any).patientId) {
           res.envelopeError('FORBIDDEN', 'Access denied to other patient reports', undefined, 403);
           return;

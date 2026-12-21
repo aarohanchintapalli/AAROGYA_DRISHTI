@@ -149,7 +149,9 @@ describe('12 Additional Requirements Verification Suite', () => {
         (r) => r.path === '/api/v1/screening/cases/:id/report/pdf' && r.method === 'GET'
       );
       expect(reportEndpoint).toBeDefined();
-      expect(reportEndpoint?.requiredCapability).toBe('screening:read');
+      // Patients may download their own released report, so the route is guarded in the handler:
+      // staff need screening:read plus facility scope (see screeningAndMoQueue.test.ts).
+      expect(reportEndpoint?.requiredCapability).toBe('authenticated');
     });
   });
 

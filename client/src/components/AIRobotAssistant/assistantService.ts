@@ -39,6 +39,52 @@ export function cleanSpeechText(raw: string): string {
     .trim();
 }
 
+export interface SpeechTranscript {
+  text: string;
+  language: LanguageCode;
+}
+
+/** True when the server can transcribe speech and identify its language (a Gemini or Cloudflare key is configured). */
+export async function fetchServerSpeechSupport(): Promise<boolean> {
+  try {
+    const res = await fetch('/api/v1/assistant/voice-capabilities');
+    if (!res.ok) return false;
+    const payload = await res.json();
+    return Boolean(payload?.data?.transcription);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Sends one recorded utterance for transcription with language identification.
+ * Returns null when the service is unreachable or fails, so the caller can fall back to the browser recogniser.
+ */
+export async function transcribeSpeech(audio: Blob, hint: LanguageCode, authToken?: string): Promise<SpeechTranscript | null> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 30000);
+  try {
+    const form = new FormData();
+    form.append('audio', audio, audio.type === 'audio/wav' ? 'speech.wav' : 'speech.webm');
+    form.append('language', hint);
+    const res = await fetch('/api/v1/assistant/transcribe', {
+      method: 'POST',
+      headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
+      body: form,
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const payload = await res.json();
+    const data = payload?.data;
+    if (!data || typeof data.text !== 'string') return null;
+    return { text: data.text, language: LANGUAGE_CODES.includes(data.language) ? data.language : hint };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
 export async function askAssistant(
   options: AssistantQueryOptions
 ): Promise<AssistantAnswer> {

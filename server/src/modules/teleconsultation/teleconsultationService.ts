@@ -11,6 +11,7 @@ import {
 import { Hospital } from '../hospital/hospitalModel.js';
 import { AuditLog } from '../audit/auditModel.js';
 import { videoAdapter, IVideoAdapterResponse } from './teleconsultationAdapter.js';
+import { isOutsideFacility } from '../auth/facilityScope.js';
 
 export const ALLOWED_TELECONSULT_TRANSITIONS: Record<
   TeleconsultationStatus,
@@ -61,7 +62,7 @@ export class TeleconsultationService {
       return;
     }
 
-    if (actor.hospitalId && actor.hospitalId !== consultation.hospitalId) {
+    if (isOutsideFacility(actor, consultation.hospitalId)) {
       const err: any = new Error(
         'Access denied: Teleconsultation records are restricted to the designated health facility'
       );

@@ -13,6 +13,7 @@ import { Teleconsultation } from '../teleconsultation/teleconsultationModel.js';
 import { SyncLedger } from '../patient/syncLedgerModel.js';
 import { HealthWorkerAssignment } from '../assignment/assignmentModel.js';
 import { logger } from '../../config/logger.js';
+import { demoAccountsAllowed } from '../../config/security.js';
 import { ASR_VILLAGES_SEED, ASR_HEALTHCARE_FACILITIES } from '../reference/asrGeographyData.js';
 
 export async function runMasterSeed(): Promise<void> {
@@ -320,8 +321,20 @@ export async function runMasterSeed(): Promise<void> {
     },
   ];
 
-  for (const u of demoUsers) {
-    await User.findOneAndUpdate({ userId: u.userId }, u, { upsert: true, new: true });
+  // Demo login accounts use a published password, so they are never created in production unless
+  // SEED_DEMO_ACCOUNTS=true. Existing accounts keep their password and status: a changed password
+  // or a suspension is never undone by a restart.
+  if (demoAccountsAllowed()) {
+    for (const u of demoUsers) {
+      const { passwordHash, status, ...profile } = u;
+      await User.findOneAndUpdate(
+        { userId: u.userId },
+        { $set: profile, $setOnInsert: { passwordHash, status } },
+        { upsert: true, new: true }
+      );
+    }
+  } else {
+    logger.info({ event: 'demo_accounts_skipped' }, 'Demo login accounts not seeded (production; set SEED_DEMO_ACCOUNTS=true for a simulation-only deployment)');
   }
 
   // 4b. Seed Health Worker Assignments

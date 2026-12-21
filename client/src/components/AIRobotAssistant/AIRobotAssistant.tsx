@@ -3,8 +3,8 @@ import { RobotCharacter, RobotState } from './RobotCharacter';
 import { AssistantChatPanel } from './AssistantChatPanel';
 import { ChatMessage } from './AssistantMessages';
 import { useLanguage } from './useLanguage';
-import { askAssistant } from './assistantService';
-import { AssistantVoiceEngine, FemaleVoiceInfo } from './assistantVoice';
+import { askAssistant, fetchServerSpeechSupport, transcribeSpeech } from './assistantService';
+import { AssistantVoiceEngine, AUTO_DETECT_UNAVAILABLE, FemaleVoiceInfo } from './assistantVoice';
 import { SUPPORTED_LANGUAGES } from './languageConfig';
 import { LanguageCode } from '../../i18n';
 import { AuthUser, AuthTokens } from '../AuthPanel';
@@ -14,6 +14,7 @@ import {
   VoiceLanguageCode,
 } from './safetyMessages';
 import './assistant.css';
+import './drishtiPanel.css'; // the chat panel; assistant.css holds the dock and mascot
 import { DrishtiScreening } from './DrishtiScreening';
 import { useWakeWord } from './useWakeWord';
 import { makeT } from '../../portal/lib';
@@ -71,12 +72,15 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
   const currentLangRef = useRef(currentLang);
   currentLangRef.current = currentLang;
 
-  // Synchronize with parent app language when manually switched
+  // Follow the parent app's language when it changes (and once on mount). Comparing with the
+  // assistant's own language instead would undo every automatic switch to the spoken language.
+  const syncedAppLangRef = useRef<LanguageCode | null>(null);
   useEffect(() => {
-    if (appLang !== currentLang) {
+    if (syncedAppLangRef.current !== appLang) {
+      syncedAppLangRef.current = appLang;
       selectLanguage(appLang, false);
     }
-  }, [appLang, currentLang, selectLanguage]);
+  }, [appLang, selectLanguage]);
 
   // Voice Engine Ref
   const voiceEngineRef = useRef<AssistantVoiceEngine | null>(null);
@@ -97,6 +101,10 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
   const [isListening, setIsListening] = useState<boolean>(false);
   const [interimTranscript, setInterimTranscript] = useState<string>('');
   const [isThinking, setIsThinking] = useState<boolean>(false);
+  const [isTranscribing, setIsTranscribing] = useState<boolean>(false);
+  const [serverSpeech, setServerSpeech] = useState<boolean>(false);
+  const authTokenRef = useRef(authToken);
+  authTokenRef.current = authToken;
   const [isHovered, setIsHovered] = useState<boolean>(false);
   const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
   const [isSpeakingPaused, setIsSpeakingPaused] = useState<boolean>(false);
@@ -176,7 +184,7 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
 
   // Handle User Message Submission
   const handleUserQuery = useCallback(
-    async (text: string, imageBase64?: string) => {
+    async (text: string, imageBase64?: string, spokenLang?: LanguageCode) => {
       if ((!text.trim() && !imageBase64) || isThinking) return;
 
       // A photo or "open camera" goes through the saved screening flow (patients only; others are guided).
@@ -195,8 +203,14 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
         return;
       }
 
-      // 1. Language detection if in auto mode
-      const activeQueryLang = handleInputTextDetection(text);
+      // 1. Language: the server-identified spoken language (auto mode voice), else detect from the text
+      let activeQueryLang: LanguageCode;
+      if (spokenLang && langMode === 'auto') {
+        activeQueryLang = spokenLang;
+        if (spokenLang !== currentLangRef.current) selectLanguage(spokenLang, false);
+      } else {
+        activeQueryLang = handleInputTextDetection(text);
+      }
 
       // Stop any speech currently playing
       voiceEngineRef.current?.stopSpeaking();
@@ -332,12 +346,16 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
         setIsListening(false);
         setRobotState((prev) => (prev === 'listening' ? 'idle' : prev));
       },
-      onTranscript: (transcript, isFinal) => {
+      onTranscript: (transcript, isFinal, detectedLang) => {
         setInterimTranscript(transcript);
         if (isFinal && transcript.trim()) {
           setInterimTranscript('');
-          handleUserQueryRef.current(transcript.trim());
+          handleUserQueryRef.current(transcript.trim(), undefined, detectedLang);
         }
+      },
+      onTranscribing: (busy) => {
+        setIsTranscribing(busy);
+        setRobotState(busy ? 'thinking' : 'idle');
       },
       onStartSpeaking: (_text, lang, voiceInfo) => {
         setIsSpeaking(true);
@@ -373,7 +391,7 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
         setSpeakingMessageId(null);
         setRobotState('error');
         const t2 = makeT(currentLangRef.current);
-        setVoiceErrorMessage(/silence|no speech/i.test(errMsg) ? t2('drishti.noSpeech') : /not supported/i.test(errMsg) ? t2('drishti.voiceUnsupported') : /permission|not-allowed|denied/i.test(errMsg) ? t2('drishti.micPermission') : errMsg);
+        setVoiceErrorMessage(errMsg === AUTO_DETECT_UNAVAILABLE ? t2('drishti.autoDetectUnavailable') : /silence|no speech/i.test(errMsg) ? t2('drishti.noSpeech') : /not supported/i.test(errMsg) ? t2('drishti.voiceUnsupported') : /permission|not-allowed|denied/i.test(errMsg) ? t2('drishti.micPermission') : errMsg);
         setTimeout(() => {
           setRobotState((prev) => (prev === 'error' ? 'idle' : prev));
         }, 4000);
@@ -400,6 +418,21 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
   useEffect(() => {
     voiceEngineRef.current?.setMuted(isMuted);
   }, [isMuted]);
+
+  // Automatic language detection needs server speech-to-text: the browser recogniser has to be told the language.
+  useEffect(() => {
+    let active = true;
+    fetchServerSpeechSupport().then((available) => { if (active) setServerSpeech(available); });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    voiceEngineRef.current?.setAutoDetect(
+      langMode === 'auto' && serverSpeech
+        ? (audio, hint) => transcribeSpeech(audio, hint, authTokenRef.current)
+        : null
+    );
+  }, [langMode, serverSpeech]);
 
   useEffect(() => {
     voiceEngineRef.current?.enableContinuousConversation(isContinuousConversation);
@@ -488,7 +521,7 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
   // "Hey Drishti" / "Hello Drishti": open the assistant, greet in the user's language and listen for the request.
   useWakeWord({
     enabled: wakeEnabled,
-    paused: isListening || isSpeaking || isThinking || Boolean(screening),
+    paused: isListening || isSpeaking || isThinking || isTranscribing || Boolean(screening),
     lang: currentLang,
     onWake: () => {
       if (!isOpen) onClose(); // the parent's onClose toggles the panel open
@@ -639,7 +672,7 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
   }, [setLangMode]);
 
   // Determine current robot animation state
-  const effectiveRobotState: RobotState = isThinking
+  const effectiveRobotState: RobotState = isThinking || isTranscribing
     ? 'thinking'
     : isListening
     ? 'listening'
@@ -658,6 +691,8 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
   const statusDict = VOICE_STATUS_TEXT[voiceLangKey] || VOICE_STATUS_TEXT.en;
   const currentStatusText = isListening
     ? statusDict.listening
+    : isTranscribing
+    ? tr('drishti.recognising')
     : isThinking
     ? statusDict.processing
     : isSpeaking
@@ -683,7 +718,7 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
           onSendMessage={handleUserQuery}
           onToggleVoice={handleToggleVoice}
           isListening={isListening}
-          isThinking={isThinking}
+          isThinking={isThinking || isTranscribing}
           isMuted={isMuted}
           onToggleMute={handleToggleMute}
           isVoiceSupported={isVoiceSupported}

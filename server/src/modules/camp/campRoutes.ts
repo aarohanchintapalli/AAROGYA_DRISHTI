@@ -9,6 +9,7 @@ import { Camp } from './campModel.js';
 import { Village } from '../reference/villageModel.js';
 import { User } from '../auth/userModel.js';
 import { HealthWorkerAssignment } from '../assignment/assignmentModel.js';
+import { isOutsideFacility } from '../auth/facilityScope.js';
 
 export const campRouter = Router();
 
@@ -121,7 +122,7 @@ campRouter.post(
       const caller = await resolveCallerHospital(req);
 
       // Hospital Manager creates only for their own hospital
-      if (!isSystemAdmin && req.body.hospitalId && caller.hospitalId && req.body.hospitalId !== caller.hospitalId) {
+      if (!isSystemAdmin && isOutsideFacility({ role: user.role, hospitalId: caller.hospitalId }, req.body.hospitalId)) {
         return res.status(403).envelopeError(
           'CROSS_HOSPITAL_FORBIDDEN',
           'Cross-hospital creation denied: managers may only create camps for their own hospital'

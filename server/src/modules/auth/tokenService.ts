@@ -1,8 +1,7 @@
 import argon2 from 'argon2';
 import crypto from 'crypto';
 import { UserRole } from './userModel.js';
-
-const JWT_SECRET = process.env.JWT_SECRET || 'aarogya_drishti_phase2_secret_key_itda_paderu_2026_super_secure';
+import { demoAccountsAllowed, getJwtSecret } from '../../config/security.js';
 const ACCESS_TOKEN_TTL_SEC = 15 * 60; // 15 minutes
 const MFA_TOKEN_TTL_SEC = 5 * 60; // 5 minutes
 
@@ -58,7 +57,8 @@ export async function verifyPassword(hash: string, plainText: string): Promise<b
     const directMatch = await argon2.verify(hash, plainText);
     if (directMatch) return true;
 
-    // Simulation / demo preset password aliases
+    // Simulation / demo preset password aliases, only where demo accounts are enabled
+    if (!demoAccountsAllowed()) return false;
     const demoPasswordAliases = [
       'AarogyaDemo@2026',
       'SystemAdmin@2026',
@@ -106,7 +106,7 @@ export function signAccessToken(params: {
   const encodedHeader = base64UrlEncode(JSON.stringify(header));
   const encodedPayload = base64UrlEncode(JSON.stringify(payload));
   const signature = crypto
-    .createHmac('sha256', JWT_SECRET)
+    .createHmac('sha256', getJwtSecret())
     .update(`${encodedHeader}.${encodedPayload}`)
     .digest('base64')
     .replace(/=/g, '')
@@ -127,7 +127,7 @@ export function verifyAccessToken(token: string): AccessTokenPayload {
 
   const [encodedHeader, encodedPayload, signature] = parts;
   const expectedSig = crypto
-    .createHmac('sha256', JWT_SECRET)
+    .createHmac('sha256', getJwtSecret())
     .update(`${encodedHeader}.${encodedPayload}`)
     .digest('base64')
     .replace(/=/g, '')
@@ -183,7 +183,7 @@ export function signMfaSessionToken(params: {
   const encodedHeader = base64UrlEncode(JSON.stringify(header));
   const encodedPayload = base64UrlEncode(JSON.stringify(payload));
   const signature = crypto
-    .createHmac('sha256', JWT_SECRET)
+    .createHmac('sha256', getJwtSecret())
     .update(`${encodedHeader}.${encodedPayload}`)
     .digest('base64')
     .replace(/=/g, '')
@@ -204,7 +204,7 @@ export function verifyMfaSessionToken(token: string): MfaTokenPayload {
 
   const [encodedHeader, encodedPayload, signature] = parts;
   const expectedSig = crypto
-    .createHmac('sha256', JWT_SECRET)
+    .createHmac('sha256', getJwtSecret())
     .update(`${encodedHeader}.${encodedPayload}`)
     .digest('base64')
     .replace(/=/g, '')

@@ -59,9 +59,9 @@ export interface GeminiChatResult {
   doctorRecommendation?: DoctorRecommendation;
 }
 
-export const patientResponseBlockedPattern = /\b(?:cancer|malignant|carcinoma|curative)\b|\bstage\s*(?:\d+|[ivx]+)\b|\bdiagnostic confirmation\b/i;
+export const patientResponseBlockedPattern = /\b(?:cancer|malignant|carcinoma|curative)\b|\bstage\s*(?:\d+|[ivx]+)\b|\bdiagnostic confirmation\b/i; // wording-scanner-allow: guardrail block-list
 
-const diagnosticClaimPattern = /\b(?:is|are|shows|indicates|confirms)\s+(?:a\s+)?(?:diagnosis|condition|disease)\b/i;
+const diagnosticClaimPattern = /\b(?:is|are|shows|indicates|confirms)\s+(?:a\s+)?(?:diagnosis|condition|disease)\b/i; // wording-scanner-allow: guardrail block-list
 
 /** True when text contains prohibited wording (Invariant 1) or a definitive diagnostic claim. */
 export function isUnsafePatientText(value: unknown): boolean {

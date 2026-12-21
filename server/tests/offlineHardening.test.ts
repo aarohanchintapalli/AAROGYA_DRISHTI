@@ -17,6 +17,7 @@ import { ScreeningCase } from '../src/modules/screening/screeningCaseModel.js';
 import { Appointment } from '../src/modules/appointment/appointmentModel.js';
 import { Referral } from '../src/modules/referral/referralModel.js';
 import { SyncLedger } from '../src/modules/patient/syncLedgerModel.js';
+import { Village } from '../src/modules/reference/villageModel.js';
 import { createTestReplicaSet } from './setupReplSet.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -35,6 +36,25 @@ describe('Phase 17: Offline and PWA Hardening Test Suite', () => {
   let revokedSessionId: string;
   const revokedUserId = 'usr_hw_revoked_paderu';
   const revokedDeviceId = 'dev_tablet_revoked_02';
+
+  // Field workers may only sync patient registrations inside their facility (Invariant 7).
+  // Screening submissions, photos, notes and appointment requests are synced by facility staff.
+  let medicalOfficerToken: string;
+
+  // Identical payload for the first sync and the replay, as the offline queue resends it.
+  const registrationItem = {
+    clientMutationId: 'mut_pat_001',
+    type: 'patient_registration' as const,
+    payload: {
+      patientId: 'pat_off_101',
+      fullName: 'Gemmeli Somulu',
+      gender: 'M',
+      ageEstimated: 52,
+      villageId: 'vil_dumbriguda_03',
+      villageName: 'Dumbriguda Hamlet',
+      mandal: 'Dumbriguda',
+    },
+  };
 
   beforeAll(async () => {
     replSet = await createTestReplicaSet('rsOfflineHardening');
@@ -90,6 +110,37 @@ describe('Phase 17: Offline and PWA Hardening Test Suite', () => {
 
     // Revoke the second device session
     await revokeDevice(revokedUserId, revokedSessionId);
+
+    // 3. Medical officer at the same facility, for clinical sync items
+    const moUser = await User.create({
+      userId: 'usr_mo_offline_paderu',
+      username: 'mo.offline',
+      role: 'medical_officer',
+      fullName: 'Dr. Offline Paderu (MO)',
+      hospitalId: 'hosp_paderu_dh',
+      passwordHash: pwd,
+      status: 'active',
+      simulation: true,
+    });
+    const moSession = await createDeviceSession({
+      user: moUser,
+      deviceId: 'dev_mo_paderu_01',
+      deviceName: 'Paderu MO Laptop',
+      userAgent: 'AarogyaDrishti-PWA/1.0 (Windows-Paderu)',
+      ip: '10.0.1.47',
+    });
+    medicalOfficerToken = moSession.accessToken;
+
+    // 4. Active village in the ASHA's facility, so her registrations resolve to her scope
+    await Village.create({
+      villageId: 'vil_dumbriguda_03',
+      villageName: 'Dumbriguda Hamlet',
+      mandal: 'Dumbriguda',
+      panchayat: 'Dumbriguda',
+      tribalHabitation: 'Demo Habitation',
+      hospitalId: 'hosp_paderu_dh',
+      censusCode: 'DEMO-0003',
+    });
   }, 60000);
 
   afterAll(async () => {
@@ -104,19 +155,7 @@ describe('Phase 17: Offline and PWA Hardening Test Suite', () => {
     const rawPhoto = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP...sampleOralCavityCapture...';
     const photoHash = crypto.createHash('sha256').update(rawPhoto).digest('hex');
 
-    const offlineQueue = [
-      {
-        clientMutationId: 'mut_pat_001',
-        type: 'patient_registration' as const,
-        payload: {
-          patientId: 'pat_off_101',
-          fullName: 'Gemmeli Somulu',
-          gender: 'M',
-          ageEstimated: 52,
-          villageId: 'vil_dumbriguda_03',
-          mandal: 'Dumbriguda',
-        },
-      },
+    const clinicalQueue = [
       {
         clientMutationId: 'mut_scr_002',
         type: 'screening_submission' as const,
@@ -157,17 +196,23 @@ describe('Phase 17: Offline and PWA Hardening Test Suite', () => {
       },
     ];
 
-    // Submit batch sync request to /api/v1/sync/batch
-    const res = await request(app)
+    // Submit batch sync requests to /api/v1/sync/batch: the ASHA's registration, then the
+    // clinical items from the facility medical officer
+    const regRes = await request(app)
       .post('/api/v1/sync/batch')
       .set('Authorization', `Bearer ${healthWorkerToken}`)
-      .send({ items: offlineQueue });
+      .send({ items: [registrationItem] });
+    const res = await request(app)
+      .post('/api/v1/sync/batch')
+      .set('Authorization', `Bearer ${medicalOfficerToken}`)
+      .send({ items: clinicalQueue });
 
+    expect(regRes.status).toBe(200);
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
-    expect(res.body.data.totalProcessed).toBe(5);
+    expect(regRes.body.data.totalProcessed + res.body.data.totalProcessed).toBe(5);
 
-    const results = res.body.data.results;
+    const results = [...regRes.body.data.results, ...res.body.data.results];
     expect(results.length).toBe(5);
 
     for (const itemResult of results) {
@@ -178,6 +223,8 @@ describe('Phase 17: Offline and PWA Hardening Test Suite', () => {
     const patient = await Patient.findOne({ patientId: 'pat_off_101' });
     expect(patient).toBeDefined();
     expect(patient?.fullName).toBe('Gemmeli Somulu');
+    expect(patient?.hospitalId).toBe('hosp_paderu_dh');
+    expect(patient?.registeredBy).toBe(hwUserId);
 
     const scCase = await ScreeningCase.findOne({ caseId: 'case_off_201' });
     expect(scCase).toBeDefined();
@@ -203,14 +250,6 @@ describe('Phase 17: Offline and PWA Hardening Test Suite', () => {
     const photoHash = crypto.createHash('sha256').update(rawPhoto).digest('hex');
 
     const replayQueue = [
-      {
-        clientMutationId: 'mut_pat_001',
-        type: 'patient_registration' as const,
-        payload: {
-          patientId: 'pat_off_101',
-          fullName: 'Gemmeli Somulu',
-        },
-      },
       {
         clientMutationId: 'mut_scr_002',
         type: 'screening_submission' as const,
@@ -243,15 +282,20 @@ describe('Phase 17: Offline and PWA Hardening Test Suite', () => {
       },
     ];
 
-    const replayRes = await request(app)
+    const regReplayRes = await request(app)
       .post('/api/v1/sync/batch')
       .set('Authorization', `Bearer ${healthWorkerToken}`)
+      .send({ items: [registrationItem] });
+    const replayRes = await request(app)
+      .post('/api/v1/sync/batch')
+      .set('Authorization', `Bearer ${medicalOfficerToken}`)
       .send({ items: replayQueue });
 
+    expect(regReplayRes.status).toBe(200);
     expect(replayRes.status).toBe(200);
     expect(replayRes.body.success).toBe(true);
 
-    const results = replayRes.body.data.results;
+    const results = [...regReplayRes.body.data.results, ...replayRes.body.data.results];
     expect(results.length).toBe(5);
 
     // Each must report replayed_without_mutation
@@ -281,7 +325,7 @@ describe('Phase 17: Offline and PWA Hardening Test Suite', () => {
     // 1. Successful byte-identical check
     const validRes = await request(app)
       .post('/api/v1/sync/batch')
-      .set('Authorization', `Bearer ${healthWorkerToken}`)
+      .set('Authorization', `Bearer ${medicalOfficerToken}`)
       .send({
         items: [
           {
@@ -303,7 +347,7 @@ describe('Phase 17: Offline and PWA Hardening Test Suite', () => {
     // 2. Tampered / corrupted payload with mismatched hash must fail
     const tamperedRes = await request(app)
       .post('/api/v1/sync/batch')
-      .set('Authorization', `Bearer ${healthWorkerToken}`)
+      .set('Authorization', `Bearer ${medicalOfficerToken}`)
       .send({
         items: [
           {
@@ -363,6 +407,9 @@ describe('Phase 17: Offline and PWA Hardening Test Suite', () => {
             payload: {
               patientId: partialPatientId,
               fullName: 'Partial Failure Patient',
+              villageId: 'vil_dumbriguda_03',
+              villageName: 'Dumbriguda Hamlet',
+              mandal: 'Dumbriguda',
               forceFailure: true, // Triggers simulated transaction error
             },
           },
@@ -389,7 +436,7 @@ describe('Phase 17: Offline and PWA Hardening Test Suite', () => {
   it('detects version conflicts, returns visible resolution state, and calculates backoff', async () => {
     const res = await request(app)
       .post('/api/v1/sync/batch')
-      .set('Authorization', `Bearer ${healthWorkerToken}`)
+      .set('Authorization', `Bearer ${medicalOfficerToken}`)
       .send({
         items: [
           {
@@ -447,7 +494,7 @@ describe('Phase 17: Offline and PWA Hardening Test Suite', () => {
     const over5MbPhoto = 'A'.repeat(7 * 1024 * 1024); // ~5.25 MB in base64
     const photoOverflowRes = await request(app)
       .post('/api/v1/sync/batch')
-      .set('Authorization', `Bearer ${healthWorkerToken}`)
+      .set('Authorization', `Bearer ${medicalOfficerToken}`)
       .send({
         items: [
           {
@@ -464,6 +511,37 @@ describe('Phase 17: Offline and PWA Hardening Test Suite', () => {
     expect(photoOverflowRes.status).toBe(200);
     expect(photoOverflowRes.body.data.results[0].status).toBe('failed');
     expect(photoOverflowRes.body.data.results[0].error).toContain('PHOTO_SIZE_EXCEEDED');
+  });
+
+  // -------------------------------------------------------------
+  // Test 7b: Field workers cannot sync clinical items or out-of-scope registrations
+  // -------------------------------------------------------------
+  it('refuses field-worker sync of clinical items and registrations outside the facility', async () => {
+    const res = await request(app)
+      .post('/api/v1/sync/batch')
+      .set('Authorization', `Bearer ${healthWorkerToken}`)
+      .send({
+        items: [
+          {
+            clientMutationId: 'mut_asha_photo_denied',
+            type: 'screening_photo',
+            payload: { photoId: 'pho_asha_denied', photoBase64: 'RAW' },
+          },
+          {
+            clientMutationId: 'mut_asha_outside_scope',
+            type: 'patient_registration',
+            payload: { patientId: 'pat_outside_scope', fullName: 'Outside Scope', mandal: 'Araku', villageName: 'Elsewhere' },
+          },
+        ],
+      });
+
+    expect(res.status).toBe(200);
+    const [photoResult, regResult] = res.body.data.results;
+    expect(photoResult.status).toBe('failed');
+    expect(photoResult.error).toContain('Field workers may only sync patient registrations');
+    expect(regResult.status).toBe('failed');
+    expect(await SyncLedger.findOne({ clientMutationId: 'mut_asha_photo_denied' })).toBeNull();
+    expect(await Patient.findOne({ patientId: 'pat_outside_scope' })).toBeNull();
   });
 
   // -------------------------------------------------------------

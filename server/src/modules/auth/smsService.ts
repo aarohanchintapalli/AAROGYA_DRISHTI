@@ -1,13 +1,17 @@
 import { logger } from '../../config/logger.js';
+import { isProduction, liveSmsConfigured } from '../../config/security.js';
 
 /**
  * Dispatches a 6-digit OTP to the user's mobile number via MSG91 Flow API.
- * In development or when MSG91_AUTH_KEY is unset, logs the demo OTP without failing.
+ * Without MSG91_AUTH_KEY the simulated dispatcher records the send instead (Invariant 2); callers
+ * only issue the demo code in that case. The code itself is logged outside production only.
  */
 export const sendOtpSms = async (phone: string, otp: string): Promise<void> => {
-  if (process.env.NODE_ENV !== "production" && !process.env.MSG91_AUTH_KEY) {
-    console.log(`[DEV] OTP for ${phone}: ${otp}`); // dev only, never in production
-    logger.info({ phone: phone.slice(-4), simulation: true }, `[DEV] OTP generated for recipient: ${otp}`);
+  if (!liveSmsConfigured()) {
+    logger.info(
+      { phone: phone.slice(-4), simulation: true },
+      isProduction() ? 'Simulated OTP dispatch (SMS gateway not configured)' : `[DEV] OTP generated for recipient: ${otp}`
+    );
     return;
   }
 

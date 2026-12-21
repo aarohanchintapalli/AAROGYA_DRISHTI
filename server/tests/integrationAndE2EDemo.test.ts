@@ -130,7 +130,7 @@ describe('Phase 19: Compulsory End-to-End Demo Script & Jury Acceptance Tests', 
   // =========================================================================
   // JURY TEST 3: Step 2 — Oral Screening, Photo Capture & Demo AI Assistance
   // =========================================================================
-  it('Jury Test 3: Conducts oral mucosal screening with photo & DEMO AI safety banner', async () => {
+  it('Jury Test 3: Conducts oral mucosal screening and DEMO AI refuses to fabricate results', async () => {
     photoData = 'RAW_PIXEL_BUFFER_OF_ORAL_MUCOSA_LEUKOPLAKIA_LESSION_PADERU_2026';
     photoSha256 = crypto.createHash('sha256').update(photoData).digest('hex');
 
@@ -150,14 +150,24 @@ describe('Phase 19: Compulsory End-to-End Demo Script & Jury Acceptance Tests', 
     newCaseId = screenRes.body.data.case.caseId;
     expect(newCaseId).toBeDefined();
 
-    // Demo AI inference request
-    const aiRes = await request(app)
+    // DEMO AI analysis runs only on a saved, consented, hash-verified photo. A hash on its own,
+    // or a photo that was never saved, must not produce a fabricated screening result.
+    const hashOnlyRes = await request(app)
       .post('/api/v1/screening/ai/analyze')
       .set('Authorization', `Bearer ${ashaToken}`)
       .send({ photoSha256 });
 
-    expect(aiRes.status).toBe(200);
-    expect(aiRes.body.data.disclaimer).toContain('DEMO AI SCREENING SUPPORT ONLY');
+    expect(hashOnlyRes.status).toBe(400);
+    expect(hashOnlyRes.body.data).toBeNull();
+
+    const unsavedRes = await request(app)
+      .post('/api/v1/screening/ai/analyze')
+      .set('Authorization', `Bearer ${ashaToken}`)
+      .send({ photoId: `pho_${photoSha256.slice(0, 10)}`, photoSha256 });
+
+    expect(unsavedRes.status).toBe(404);
+    expect(unsavedRes.body.error.code).toBe('PHOTO_NOT_FOUND');
+    expect(unsavedRes.body.data).toBeNull();
   });
 
   // =========================================================================
@@ -174,10 +184,11 @@ describe('Phase 19: Compulsory End-to-End Demo Script & Jury Acceptance Tests', 
       originalSha256: photoSha256,
     };
 
-    // 1. Initial Sync
+    // 1. Initial Sync (field workers may only sync patient registrations, so the facility
+    //    medical officer syncs the queued clinical photo)
     const syncRes = await request(app)
       .post('/api/v1/sync/batch')
-      .set('Authorization', `Bearer ${ashaToken}`)
+      .set('Authorization', `Bearer ${moToken}`)
       .send({ items: [offlineItem] });
 
     expect(syncRes.status).toBe(200);
@@ -187,7 +198,7 @@ describe('Phase 19: Compulsory End-to-End Demo Script & Jury Acceptance Tests', 
     // 2. Idempotent Replay: Exact same payload resubmitted must NOT create duplicate records
     const replayRes = await request(app)
       .post('/api/v1/sync/batch')
-      .set('Authorization', `Bearer ${ashaToken}`)
+      .set('Authorization', `Bearer ${moToken}`)
       .send({ items: [offlineItem] });
 
     expect(replayRes.status).toBe(200);

@@ -40,6 +40,7 @@ import {
   verifyWebAuthnAuth,
 } from './webauthnService.js';
 import { logger } from '../../config/logger.js';
+import { getJwtSecret } from '../../config/security.js';
 import { PatientOtpService } from './patientOtpService.js';
 
 const router = Router();
@@ -560,16 +561,21 @@ router.post(
 );
 
 // ==========================================
-// 5.1. User Registration (Frontline Staff / Patient / Admin)
+// 5.1. Patient Account Registration (phone-verified)
+// Only patients can create their own account here. ASHA workers apply through
+// /api/v1/asha-registration (administrator approval); doctors and administrators are
+// created by an administrator. A requested staff role is refused, never downgraded.
 // ==========================================
+const SELF_REGISTRABLE_ROLES = new Set(['patient']);
+const PATIENT_DEFAULT_FACILITY = 'hosp_paderu_dh';
 const RegisterSchema = z.object({
   username: z.string().min(3, 'Username must be at least 3 characters').regex(/^[a-zA-Z0-9._-]+$/, 'Username contains invalid characters'),
-  password: z.string().min(6, 'Password must be at least 6 characters'),
+  password: z.string().min(8, 'Password must be at least 8 characters'),
   fullName: z.string().min(2, 'Full name required'),
-  role: z.enum(['system_admin', 'admin', 'medical_officer', 'anm', 'asha', 'asha_worker', 'patient']).default('asha_worker'),
+  role: z.string().optional().default('patient'),
   phone: z.string().optional(),
   phoneToken: z.string().optional(),
-  hospitalId: z.string().optional().default('hosp_paderu_dh'),
+  hospitalId: z.string().optional(),
   deviceId: z.string().optional().default(() => `dev_${uuidv4()}`),
   deviceName: z.string().optional().default('Web Browser / Mobile App'),
 });
@@ -580,20 +586,39 @@ router.post(
   auditTag('AUTH_REGISTER', 'auth'),
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const { phoneToken, phone } = req.body;
-      if (phoneToken) {
-        try {
-          const data: any = jwt.verify(phoneToken, process.env.JWT_SECRET || 'super-secret-aarogya-drishti-encryption-key-2026-itda-paderu');
-          if (data.phone && phone && data.phone !== phone) {
-            res.status(400).json({ message: 'Phone does not match verification token' });
-            return;
-          }
-        } catch {
-          // If invalid phoneToken provided, log warning but allow non-OTP flow
-        }
+      if (!SELF_REGISTRABLE_ROLES.has(req.body.role)) {
+        res.envelopeError(
+          'ROLE_NOT_SELF_REGISTRABLE',
+          'Only patients can register here. ASHA workers apply through ASHA registration; doctor and administrator accounts are created by an administrator.',
+          { allowedRoles: [...SELF_REGISTRABLE_ROLES] },
+          403
+        );
+        return;
       }
 
-      const { username, password, fullName, role, hospitalId, deviceId, deviceName } = req.body;
+      // Account registration on this public route requires a phone verified through
+      // /api/otp/verify (purpose REGISTER). Patient self-registration uses its own
+      // OTP-free routes (/api/v1/patient/auth/register, /register-aadhaar-photo).
+      const { phoneToken, phone } = req.body;
+      if (!phoneToken) {
+        res.status(400).json({ message: 'Verify your phone first' });
+        return;
+      }
+      let verified: { phone?: string; purpose?: string };
+      try {
+        verified = jwt.verify(phoneToken, getJwtSecret()) as typeof verified;
+      } catch {
+        res.status(400).json({ message: 'Verify your phone first' });
+        return;
+      }
+      if (!phone || verified.phone !== phone || verified.purpose !== 'REGISTER') {
+        res.status(400).json({ message: 'Phone not verified' });
+        return;
+      }
+
+      const { username, password, fullName, role, deviceId, deviceName } = req.body;
+      // The facility is never chosen by the registrant.
+      const hospitalId = PATIENT_DEFAULT_FACILITY;
       const normalizedUsername = username.toLowerCase().trim();
 
       let newUser: any;
@@ -614,7 +639,7 @@ router.post(
           username: normalizedUsername,
           fullName: fullName.trim(),
           role,
-          phone: phone?.trim() || '+918912345678',
+          phone: phone.trim(),
           hospitalId: hospitalId || 'hosp_paderu_dh',
           passwordHash,
           mfaEnabled: false,
@@ -1205,7 +1230,7 @@ router.post(
       });
       res.envelope(result);
     } catch (err: any) {
-      res.envelopeError('QR_SCAN_FAILED', err.message || 'Failed to process QR scan', undefined, 400);
+      res.envelopeError(err.code || 'QR_SCAN_FAILED', err.message || 'Failed to process QR scan', undefined, err.statusCode || 400);
     }
   }
 );

@@ -353,6 +353,32 @@ describe('Phase 8: Screening, Demo AI, MO Case Queue & Clinical Governance', () 
       expect(auditLog).toBeTruthy();
       expect(auditLog!.metadata.assignedMoId).toBe(moPaderuId);
     });
+
+    it('DENIES the case report PDF to a clinician from another hospital (Cross-Hospital Denial)', async () => {
+      const res = await request(app)
+        .get(`/api/v1/screening/cases/${paderuCaseId}/report/pdf`)
+        .set('Authorization', `Bearer ${moArakuToken}`);
+
+      expect(res.status).toBe(403);
+      expect(res.body.success).toBe(false);
+    });
+
+    it('DENIES the patient their case report PDF until the Medical Officer releases the result', async () => {
+      const res = await request(app)
+        .get(`/api/v1/screening/cases/${paderuCaseId}/report/pdf`)
+        .set('Authorization', `Bearer ${patientToken}`);
+
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe('RESULT_NOT_RELEASED');
+    });
+
+    it('PERMITS the assigned same-hospital clinician to download the case report PDF', async () => {
+      const res = await request(app)
+        .get(`/api/v1/screening/cases/${paderuCaseId}/report/pdf`)
+        .set('Authorization', `Bearer ${moPaderuToken}`);
+
+      expect(res.status).toBe(200);
+    });
   });
 
   describe('4. Assessment and Result Release are separate entities; patients see results only after release', () => {

@@ -20,6 +20,7 @@ import { Referral } from '../referral/referralModel.js';
 import { ScreeningCase } from '../screening/screeningCaseModel.js';
 import { AiScreening } from '../ai/aiScreeningModel.js';
 import { FIELD_WORKER_ROLES, getActiveWorkerAssignment, resolveWorkerPatientScope } from './workerPatientScope.js';
+import { isOutsideFacility } from '../auth/facilityScope.js';
 
 const router = Router();
 
@@ -813,7 +814,7 @@ router.get(
       }
 
       // Staff health-card/record reads remain constrained to their facility.
-      if (req.user!.role !== 'patient' && req.user!.role !== 'system_admin' && req.user!.hospitalId && patient.hospitalId !== req.user!.hospitalId) {
+      if (req.user!.role !== 'patient' && isOutsideFacility(req.user!, patient.hospitalId)) {
         res.envelopeError('PATIENT_SCOPE_DENIED', 'Patient is outside your assigned hospital scope', undefined, 403);
         return;
       }

@@ -5,6 +5,7 @@ import { Specialist } from '../specialist/specialistModel.js';
 import { ScreeningCase } from '../screening/screeningCaseModel.js';
 import { AuditLog } from '../audit/auditModel.js';
 import { getAgenda } from '../../config/agenda.js';
+import { isOutsideFacility } from '../auth/facilityScope.js';
 
 export const ALLOWED_REFERRAL_TRANSITIONS: Record<ReferralStatus, ReferralStatus[]> = {
   REQUESTED: ['ACCEPTED', 'CANCELLED', 'hospital_assigned', 'pending_referral'],
@@ -49,9 +50,8 @@ export class ReferralService {
     if (actor.role === 'system_admin') return;
 
     if (
-      actor.hospitalId &&
-      actor.hospitalId !== referral.destinationHospitalId &&
-      actor.hospitalId !== referral.sourceHospitalId
+      isOutsideFacility(actor, referral.destinationHospitalId) &&
+      isOutsideFacility(actor, referral.sourceHospitalId)
     ) {
       const err: any = new Error(
         'Access denied: Destination hospital staff see only referrals addressed to their facility'
@@ -209,11 +209,7 @@ export class ReferralService {
     }
 
     // Cross-hospital check: Only destination hospital staff can accept
-    if (
-      actor.hospitalId &&
-      actor.hospitalId !== referral.destinationHospitalId &&
-      actor.role !== 'system_admin'
-    ) {
+    if (isOutsideFacility(actor, referral.destinationHospitalId)) {
       const err: any = new Error(
         'Access denied: Referrals can only be accepted by staff of the destination hospital'
       );
@@ -536,6 +532,12 @@ export class ReferralService {
 
     if (actor.role === 'patient') {
       query.patientId = actor.userId;
+    } else if (actor.role !== 'system_admin' && !actor.hospitalId) {
+      // Staff with no facility assigned see no facility's referrals (fail closed).
+      const err: any = new Error('Your account is not linked to a health facility.');
+      err.code = 'FACILITY_REQUIRED';
+      err.statusCode = 403;
+      throw err;
     } else if (actor.role !== 'system_admin' && actor.hospitalId) {
       // Scoped: destination hospital staff see only referrals addressed to them (or source hospital)
       if (filters.destinationHospitalId) {

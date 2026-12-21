@@ -46,6 +46,9 @@ services:
       - MONGODB_URI=mongodb://mongo:27017/aarogya_drishti?replicaSet=rs0
       - SIMULATION_MODE=true
       - AGENDA_PROCESS_EVERY=5 seconds
+      # JWT_SECRET (32+ characters) is required: the server refuses to start in production
+      # without it. Provide it with docker-compose.prod.yml (env_file: .env.production), along
+      # with BOOTSTRAP_ADMIN_USERNAME / BOOTSTRAP_ADMIN_PASSWORD for the first administrator.
     depends_on:
       mongo-init:
         condition: service_completed_successfully

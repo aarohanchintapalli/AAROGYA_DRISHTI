@@ -792,7 +792,7 @@ describe('Phase 10: Patient Appointments Scheduling & ACID Slot Governance', () 
   describe('10. Daily appointment consultation access', () => {
     it('shows assigned appointment requests even when their slot is on a future date', async () => {
       const appointmentId = 'apt_doctor_pending_future_01';
-      const slotStartTime = getFutureTestDate(20);
+      const slotStartTime = getFutureTestDate(20, 12, 0);
       await Appointment.create({ appointmentId, patientId, patientName: 'Synthetic Patient', destinationHospitalId: hospPaderuId, assignedDoctorId: moPaderuId, slotStartTime, slotEndTime: new Date(slotStartTime.getTime() + 20 * 60_000), durationMinutes: 20, status: 'requested', type: 'clinical_consultation', requestedBy: { userId: patientId, role: 'patient' }, reschedulingHistory: [], offlineQueued: false });
       const response = await request(app).get('/api/v1/consultations/doctor/appointments').set('Authorization', `Bearer ${moPaderuToken}`);
       expect(response.status).toBe(200);
@@ -801,7 +801,7 @@ describe('Phase 10: Patient Appointments Scheduling & ACID Slot Governance', () 
 
     it('keeps an accepted future appointment visible so the doctor can send its video link', async () => {
       const appointmentId = 'apt_doctor_confirmed_future_01';
-      const slotStartTime = getFutureTestDate(21);
+      const slotStartTime = getFutureTestDate(21, 12, 40);
       await Appointment.create({ appointmentId, patientId, patientName: 'Synthetic Patient', destinationHospitalId: hospPaderuId, assignedDoctorId: moPaderuId, slotStartTime, slotEndTime: new Date(slotStartTime.getTime() + 20 * 60_000), durationMinutes: 20, status: 'confirmed', type: 'clinical_consultation', requestedBy: { userId: patientId, role: 'patient' }, reschedulingHistory: [], offlineQueued: false });
       const response = await request(app).get('/api/v1/consultations/doctor/appointments').set('Authorization', `Bearer ${moPaderuToken}`);
       expect(response.status).toBe(200);

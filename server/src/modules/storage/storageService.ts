@@ -16,6 +16,7 @@ import {
 } from './gcsService.js';
 import { isCloudinaryConfigured, uploadToCloudinary, downloadFromCloudinary, deleteFromCloudinary } from './cloudinaryService.js';
 import { logger } from '../../config/logger.js';
+import { isOutsideFacility } from '../auth/facilityScope.js';
 
 const STORAGE_ROOT = path.resolve(process.cwd(), 'storage', 'private_uploads');
 
@@ -164,14 +165,9 @@ function verifyFileAccess(record: IStoredFile, user: AuthenticatedUser): void {
     throw error;
   }
 
-  // 2. Cross-Hospital Denial (Invariant 7)
-  const userHospitalId = (user as any).hospitalId;
-  if (
-    user.role !== 'admin' && user.role !== 'system_admin' &&
-    record.hospitalId &&
-    userHospitalId &&
-    record.hospitalId !== userHospitalId
-  ) {
+  // 2. Cross-Hospital Denial (Invariant 7). Facility administrators are scoped too: only the
+  //    system administrator is cross-facility. Patients are limited to their own files above.
+  if (!isOwnPatientFile && isOutsideFacility(user, record.hospitalId)) {
     const error = new Error('Cross-hospital access denied: file belongs to another hospital facility');
     (error as any).statusCode = 403;
     (error as any).code = 'CROSS_HOSPITAL_DENIAL';

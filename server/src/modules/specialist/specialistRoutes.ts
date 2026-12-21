@@ -6,6 +6,7 @@ import { auditTag } from '../../middleware/auditTag.js';
 import { authorizeCapability } from '../auth/authorizationEngine.js';
 import { validate } from '../../middleware/validate.js';
 import { Specialist } from './specialistModel.js';
+import { isOutsideFacility } from '../auth/facilityScope.js';
 
 const router = Router();
 
@@ -147,7 +148,7 @@ router.put(
       }
 
       // Cross-Hospital check
-      if (req.user!.role !== 'system_admin' && req.user!.hospitalId && specialist.hospitalId !== req.user!.hospitalId) {
+      if (isOutsideFacility(req.user!, specialist.hospitalId)) {
         res.envelopeError('CROSS_HOSPITAL_FORBIDDEN', 'Cannot edit doctor from another hospital', undefined, 403);
         return;
       }
@@ -181,7 +182,7 @@ router.patch(
         return;
       }
 
-      if (req.user!.role !== 'system_admin' && req.user!.hospitalId && specialist.hospitalId !== req.user!.hospitalId) {
+      if (isOutsideFacility(req.user!, specialist.hospitalId)) {
         res.envelopeError('CROSS_HOSPITAL_FORBIDDEN', 'Cannot modify doctor status from another hospital', undefined, 403);
         return;
       }

@@ -1,5 +1,12 @@
 import { LanguageCode } from '../../i18n';
 import { SUPPORTED_LANGUAGES } from './languageConfig';
+import { VoiceRecorder } from './voiceRecorder';
+
+/** Transcribes one recorded utterance and identifies its language; null when the service failed. */
+export type SpeechTranscriber = (audio: Blob, hint: LanguageCode) => Promise<{ text: string; language: LanguageCode } | null>;
+
+/** Error text the UI maps to "automatic detection is unavailable, choose a language". */
+export const AUTO_DETECT_UNAVAILABLE = 'auto-detect-unavailable';
 
 export interface FemaleVoiceInfo {
   voice: SpeechSynthesisVoice | null;
@@ -14,7 +21,10 @@ export interface FemaleVoiceInfo {
 export interface VoiceCallbacks {
   onStartListening?: () => void;
   onStopListening?: () => void;
-  onTranscript?: (text: string, isFinal: boolean) => void;
+  /** `detectedLang` is set when the server identified the spoken language (auto-detect mode). */
+  onTranscript?: (text: string, isFinal: boolean, detectedLang?: LanguageCode) => void;
+  /** The recorded utterance is being transcribed on the server. */
+  onTranscribing?: (busy: boolean) => void;
   onError?: (errMessage: string) => void;
   onStartSpeaking?: (text: string, lang: LanguageCode, voiceInfo: FemaleVoiceInfo) => void;
   onPauseSpeaking?: () => void;
@@ -97,6 +107,9 @@ export class AssistantVoiceEngine {
   private currentChunks: SpeechSynthesisUtterance[] = [];
   private currentChunkIndex = 0;
   private watchdogTimer: any = null;
+  private transcriber: SpeechTranscriber | null = null;
+  private serverSttFailed = false;
+  private recorder: VoiceRecorder | null = null;
 
   constructor(callbacks: VoiceCallbacks = {}) {
     this.callbacks = callbacks;
@@ -109,7 +122,70 @@ export class AssistantVoiceEngine {
   }
 
   public isSpeechRecognitionSupported(): boolean {
-    return this.recognition !== null;
+    return this.recognition !== null || this.canUseServerStt();
+  }
+
+  /**
+   * Automatic language detection: with a transcriber, the next utterances are recorded and sent to
+   * the server, which identifies the spoken language. Pass null to use only the browser recogniser,
+   * which must be told the language in advance (manual language selection).
+   */
+  public setAutoDetect(transcriber: SpeechTranscriber | null) {
+    this.transcriber = transcriber;
+    this.serverSttFailed = false;
+  }
+
+  private canUseServerStt(): boolean {
+    return Boolean(this.transcriber) && !this.serverSttFailed && VoiceRecorder.isSupported();
+  }
+
+  /** Records one utterance, transcribes it on the server and reports the text with its language. */
+  private async listenWithServer(lang: LanguageCode) {
+    const transcriber = this.transcriber!;
+    const recorder = new VoiceRecorder();
+    this.recorder = recorder;
+    this.currentLang = lang;
+    try {
+      await recorder.start();
+    } catch (err: any) {
+      if (this.recorder === recorder) this.recorder = null;
+      const name = err?.name || '';
+      this.callbacks.onError?.(
+        name === 'NotAllowedError' || name === 'SecurityError'
+          ? 'Microphone access was denied. Please allow microphone permissions in your browser.'
+          : 'No microphone was found. Check your microphone and try again.'
+      );
+      return;
+    }
+    if (this.recorder !== recorder) return; // cancelled while the permission prompt was open
+
+    this.isListening = true;
+    this.callbacks.onStartListening?.();
+    const recording = await recorder.finished;
+    if (this.recorder === recorder) this.recorder = null;
+    this.isListening = false;
+    this.callbacks.onStopListening?.();
+    if (!recording) return; // cancelled
+    if (!recording.hadSpeech) {
+      this.callbacks.onError?.('No speech was detected. Please try speaking again.');
+      return;
+    }
+
+    this.callbacks.onTranscribing?.(true);
+    const result = await transcriber(recording.audio, lang).catch(() => null);
+    this.callbacks.onTranscribing?.(false);
+    if (!result) {
+      // Use the browser recogniser for the rest of the session rather than failing every time.
+      this.serverSttFailed = true;
+      this.callbacks.onError?.(AUTO_DETECT_UNAVAILABLE);
+      return;
+    }
+    if (!result.text.trim()) {
+      this.callbacks.onError?.('No speech was detected. Please try speaking again.');
+      return;
+    }
+    this.currentLang = result.language;
+    this.callbacks.onTranscript?.(result.text.trim(), true, result.language);
   }
 
   public isSpeechSynthesisSupported(): boolean {
@@ -315,7 +391,8 @@ export class AssistantVoiceEngine {
   }
 
   public startListening(lang: LanguageCode) {
-    if (!this.recognition) {
+    const useServer = this.canUseServerStt();
+    if (!this.recognition && !useServer) {
       this.callbacks.onError?.('Speech recognition is not supported in this browser.');
       return;
     }
@@ -327,8 +404,13 @@ export class AssistantVoiceEngine {
 
     this.stopSpeaking();
 
-    if (this.isListening) {
+    if (this.isListening || this.recorder) {
       this.stopListening();
+      return;
+    }
+
+    if (useServer) {
+      void this.listenWithServer(lang);
       return;
     }
 
@@ -344,11 +426,16 @@ export class AssistantVoiceEngine {
     }
   }
 
+  /** Ends listening; in auto-detect mode what was said so far is still transcribed. */
   public stopListening() {
     this.clearSilenceTimer();
     if (this.resumeTimeoutTimer) {
       clearTimeout(this.resumeTimeoutTimer);
       this.resumeTimeoutTimer = null;
+    }
+    if (this.recorder) {
+      this.recorder.stop();
+      return;
     }
     if (this.recognition && this.isListening) {
       try {
@@ -376,6 +463,11 @@ export class AssistantVoiceEngine {
 
   public endConversation() {
     this.enableContinuousConversation(false);
+    if (this.recorder) {
+      const recorder = this.recorder;
+      this.recorder = null;
+      recorder.cancel();
+    }
     this.stopSpeaking();
     this.stopListening();
     this.clearSilenceTimer();
