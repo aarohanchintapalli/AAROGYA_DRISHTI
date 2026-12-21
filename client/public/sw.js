@@ -8,13 +8,16 @@
  * 3. Never intercepts or caches mutating requests (POST/PUT/PATCH/DELETE) or sensitive patient/auth routes.
  */
 
-const CACHE_NAME = 'aarogya-drishti-v4-shell';
+const CACHE_NAME = 'aarogya-drishti-v5-shell';
 const REFERENCE_CACHE_NAME = 'aarogya-drishti-v2-reference';
 
 const APP_SHELL_ASSETS = [
   '/',
   '/index.html',
   '/manifest.json',
+  '/models/mouth-clip-v1.onnx',
+  '/models/mouth-gate-v2.json',
+  '/wasm/ort-wasm-simd-threaded.mjs',
   '/models/oral_model.onnx',
   '/models/dental_model.onnx',
   '/wasm/ort-wasm-simd-threaded.wasm',

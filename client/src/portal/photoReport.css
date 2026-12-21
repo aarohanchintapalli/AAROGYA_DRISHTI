@@ -1,0 +1,12 @@
+.photo-report { line-height:1.5; overflow-wrap:anywhere; margin:12px 0; min-width:0; }
+.photo-report h3, .photo-report h4 { margin:14px 0 6px; color:var(--adp-primary,#006e68); }
+.photo-report p, .photo-report small { display:block; margin:6px 0 10px; color:var(--adp-text-2,#38576a); }
+.photo-report summary { cursor:pointer; padding:10px 0 5px; font-weight:600; }
+.photo-report summary b { float:right; margin-left:6px; font-variant-numeric:tabular-nums; }
+.photo-report meter { display:block; width:100%; height:14px; clear:both; margin-top:4px; accent-color:var(--adp-primary,#00766c); }
+.photo-report details { border-bottom:1px solid var(--adp-border,#d6e3e6); }
+.photo-report details[open] { background:var(--adp-bg,#f2f8f8); padding:0 10px 4px; border-radius:8px; }
+.photo-report ul { padding-left:20px; margin:4px 0 14px; }
+.extra-patterns { border:1px solid var(--adp-border,#cde4e2); border-radius:14px; padding:14px 16px 4px; background:var(--adp-surface-2,#f2faf8); }
+.extra-patterns h3 { margin:0 0 12px; }
+.pattern-row + .pattern-row { border-top:1px solid var(--adp-border,#cde4e2); padding-top:12px; }

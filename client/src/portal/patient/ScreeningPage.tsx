@@ -2,7 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { LanguageCode } from '../../i18n';
 import { Card, Empty, Notice, PageHeader, Skeleton, StatusPill } from '../PortalShell';
 import { Icon } from '../icons';
-import { accessToken, api, fmtDateTime, isNetworkError, newMutationId, Translate, useApi } from '../lib';
+import { PhotoReport, explainPhoto } from '../PhotoReport';
+import { PatternChecks, RecordPatternChecks } from '../PatternChecks';
+import reference from '../../services/scoreReference.json';
+import { accessToken, api, ApiError, fmtDateTime, isNetworkError, newMutationId, Translate, useApi } from '../lib';
 import { OfflineScreeningResult, runOfflineScreening } from '../../services/aiEngineService';
 import { queueOfflineScreening } from '../../offline/screeningOutbox';
 import type { ScreeningOutboxItem } from '../../db/aarogyaDb';
@@ -99,7 +102,9 @@ export const ModelComparison: React.FC<{ t: Translate; screening: ComparableScre
   const cloud = screening.cloudAnalysis || null;
   const findings = (screening.visualFindings || []).slice(0, compact ? 3 : 6);
   const providerName = cloud ? (PROVIDER_NAME[cloud.provider] || cloud.provider) : 'Gemini';
-  const referral = lesion ? (lesion.referralNeeded ?? (lesion.group === 'patch_to_monitor' || lesion.group === 'high_concern')) : null;
+  const hasReport = trained && !!explainPhoto(trained, t);
+  const referral = lesion ? (lesion.referralNeeded ?? (lesion.group === 'patch_to_monitor' || lesion.group === 'high_concern'))
+    || (lesion.modelVersion === reference.liningVersion && lesion.confidence != null && lesion.confidence < reference.reviewThreshold) : null;
   const versions = [lesion?.modelVersion, trained?.dentalModelVersion].filter(Boolean).join(' · ');
   const [showModel, setShowModel] = useState(false);
   const trainedPanel = (
@@ -123,7 +128,7 @@ export const ModelComparison: React.FC<{ t: Translate; screening: ComparableScre
                 {lesion.confidence !== null && <span className="adp-bar-row"><Bar value={lesion.confidence} tone={GROUP_TONE[lesion.group]} /><b>{pct(lesion.confidence)}</b></span>}
               </div>
             )}
-            {!compact && lesion?.breakdown && lesion.breakdown.length > 1 && (
+            {!compact && !hasReport && lesion?.breakdown && lesion.breakdown.length > 1 && (
               <div className="adp-stack">
                 <small className="adp-stack-label">{t('result.allScores')}</small>
                 {lesion.breakdown.map((item) => (
@@ -186,6 +191,7 @@ export const ModelComparison: React.FC<{ t: Translate; screening: ComparableScre
     return (
       <section className={`adp-compare${compact ? ' adp-compare-compact' : ''}`} aria-label={t('result.compareTitle')}>
         {trainedPanel}
+        {hasReport && <div className="adp-compare-col"><PhotoReport models={trained} t={t} /></div>}
         {!compact && <p className="adp-muted adp-compare-note">{t('result.cloudMissingNote')}</p>}
       </section>
     );
@@ -203,6 +209,7 @@ export const ModelComparison: React.FC<{ t: Translate; screening: ComparableScre
       {showModel && (
         <>
           {trainedPanel}
+        {hasReport && <div className="adp-compare-col"><PhotoReport models={trained} t={t} /></div>}
           <p className="adp-muted adp-compare-note">{t('result.modelSecondaryNote')}</p>
         </>
       )}
@@ -264,8 +271,8 @@ export const ScreeningResultView: React.FC<{ t: Translate; lang: LanguageCode; s
           <div className="adp-basic-warning" role="status">
             <Icon.alert size={22} />
             <div style={{ flex: 1, minWidth: 220 }}>
-              <strong>{t('result.basicTitle')}</strong>
-              <p>{t('result.basicBody', { c: pct(summary.confidence) })}</p>
+              <strong>{t('result.compareTrained')}</strong>
+              <p>{t('photoReport.local')}</p>
               {error && <p style={{ color: 'var(--adp-red)', marginTop: 6 }}>{error}</p>}
             </div>
             {summary.imageRef && onOpenResult && (
@@ -289,6 +296,7 @@ export const ScreeningResultView: React.FC<{ t: Translate; lang: LanguageCode; s
       {/* Trained models and Gemini, side by side */}
       <Card title={t('result.mainAiTitle')} icon="stethoscope">
         <ModelComparison t={t} screening={summary} />
+        {summary.imageRef && <RecordPatternChecks key={summary.imageRef} fileId={summary.imageRef} t={t} />}
         {summary.imageObservation && <p className="adp-muted" style={{ marginTop: 10 }}>{summary.imageObservation}</p>}
       </Card>
 
@@ -427,6 +435,7 @@ export const OfflineScreeningResultView: React.FC<{ t: Translate; result: Offlin
         <span className="adp-tag-demo"><Icon.alert size={14} />{t('common.demoAi')}</span>
       </div>
       <Notice tone="warn">{t('result.offlineNote')}</Notice>
+      {result.patterns && <PatternChecks state={result.patterns} t={t} />}
       <div className={`adp-severity adp-severity-${level}`} style={{ marginTop: 12 }}>
         <div className="adp-severity-top">
           <div><small>{t('result.severity')}</small><strong>{t(`result.${level}`)}</strong></div>
@@ -603,7 +612,8 @@ export const ScreeningPage: React.FC<{
     } catch (e) {
       if (isNetworkError(e)) {
         try { await saveOffline(); } catch (offlineError) { setError(offlineError instanceof Error ? offlineError.message : t('common.error')); }
-      } else setError(e instanceof Error ? e.message : t('common.error'));
+      } else setError(e instanceof ApiError && e.code === 'MOUTH_PHOTO_REQUIRED'
+        ? t('screening.mouthRequired') : e instanceof Error ? e.message : t('common.error'));
     } finally { setBusy(false); }
   };
 

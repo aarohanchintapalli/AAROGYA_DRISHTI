@@ -1,3 +1,5 @@
+import { androidDevice, extraScores, nativeTensor } from './deviceInference';
+import { verifyOfflineMouth } from './mouthGate';
 import * as ort from 'onnxruntime-web';
 import { db, OfflineAiScreening } from '../db/aarogyaDb';
 import { calculateRiskScore, IRiskQuestionnaireAnswers, IRiskScoreResult } from './riskScore';
@@ -275,20 +277,14 @@ export async function recordScreeningConsent(
 // =============================================================================
 async function runOnDeviceMucosalInference(canvas: HTMLCanvasElement, imageQuality: ImageQualityCheckResult): Promise<IMucosalLesionResult> {
   try {
-    if (!oralSession) {
-      oralSession = await ort.InferenceSession.create('/models/oral_model.onnx', { executionProviders: ['wasm'] });
-    }
-
-    if (!oralSession) {
-      throw new Error('ONNX session unavailable');
-    }
-
     const chwData = preprocessCanvasToCHW(canvas);
-    const tensor = new ort.Tensor('float32', chwData, [1, 3, 224, 224]);
-    const results = await oralSession.run({ input: tensor });
-
-    const outputTensor = results.logits || Object.values(results)[0];
-    const logits = outputTensor.data as Float32Array;
+    let logits: Float32Array;
+    if (androidDevice) logits = await nativeTensor('oral', chwData);
+    else {
+      oralSession ??= await ort.InferenceSession.create('/models/oral_model.onnx', { executionProviders: ['wasm'] });
+      const result = await oralSession.run({ input: new ort.Tensor('float32', chwData, [1, 3, 224, 224]) });
+      logits = (result.logits || Object.values(result)[0]).data as Float32Array;
+    }
 
     // Softmax
     const maxLogit = Math.max(...logits);
@@ -340,20 +336,14 @@ async function runOnDeviceMucosalInference(canvas: HTMLCanvasElement, imageQuali
 // =============================================================================
 async function runOnDeviceDentalInference(canvas: HTMLCanvasElement, imageQuality: ImageQualityCheckResult): Promise<IDentalResult> {
   try {
-    if (!dentalSession) {
-      dentalSession = await ort.InferenceSession.create('/models/dental_model.onnx', { executionProviders: ['wasm'] });
-    }
-
-    if (!dentalSession) {
-      throw new Error('Dental ONNX session unavailable');
-    }
-
     const chwData = preprocessCanvasToCHW(canvas);
-    const tensor = new ort.Tensor('float32', chwData, [1, 3, 224, 224]);
-    const results = await dentalSession.run({ input: tensor });
-
-    const outputTensor = results.logits || Object.values(results)[0];
-    const logits = outputTensor.data as Float32Array;
+    let logits: Float32Array;
+    if (androidDevice) logits = await nativeTensor('dental', chwData);
+    else {
+      dentalSession ??= await ort.InferenceSession.create('/models/dental_model.onnx', { executionProviders: ['wasm'] });
+      const result = await dentalSession.run({ input: new ort.Tensor('float32', chwData, [1, 3, 224, 224]) });
+      logits = (result.logits || Object.values(result)[0]).data as Float32Array;
+    }
 
     // Sigmoid
     const findings: IDentalFinding[] = [];
@@ -364,7 +354,7 @@ async function runOnDeviceDentalInference(canvas: HTMLCanvasElement, imageQualit
       const prob = 1 / (1 + Math.exp(-logit));
       const roundedProb = Math.round(prob * 10000) / 10000;
       const threshold = DEFAULT_DENTAL_THRESHOLDS[label] ?? 0.50;
-      const flagged = roundedProb >= threshold;
+      const flagged = prob >= threshold;
 
       if (flagged && label !== 'discoloration') {
         anyFlagged = true;
@@ -461,6 +451,7 @@ export async function analyzeMucosalLesion(
     }
   }
 
+  await verifyOfflineMouth(canvas);
   return runOnDeviceMucosalInference(canvas, quality);
 }
 
@@ -519,6 +510,7 @@ export async function analyzeDentalFindings(
     }
   }
 
+  await verifyOfflineMouth(canvas);
   return runOnDeviceDentalInference(canvas, quality);
 }
 
@@ -704,6 +696,7 @@ export async function syncPendingAiScreenings(token?: string): Promise<{ synced:
 // =============================================================================
 export type OfflineLesionGroup = 'typical' | 'irritation' | 'patch_to_monitor' | 'high_concern';
 export interface OfflineScreeningResult {
+  patterns?: Awaited<ReturnType<typeof extraScores>>;
   lesion: { group: OfflineLesionGroup; confidence: number; referralNeeded: boolean; breakdown: Array<{ group: OfflineLesionGroup; probability: number }> } | null;
   dental: Array<{ finding: string; flagged: boolean; probability: number; threshold: number }>;
   riskLevel: 'low' | 'moderate' | 'high';
@@ -719,8 +712,20 @@ const OFFLINE_GROUP: Record<string, { group: OfflineLesionGroup; risk: 'low' | '
   suspected_malignant: { group: 'high_concern', risk: 'high' },
 };
 
-async function fileToCanvas(file: Blob): Promise<HTMLCanvasElement> {
+export async function checkUploadPhoto(file: Blob): Promise<void> {
+  if (!file.size || file.size > 8388608 || !/^image\/(jpeg|png)$/i.test(file.type)) throw new Error('Unsupported photo');
+  const canvas = await fileToCanvas(file);
+  const quality = evaluateImageQualityClient(canvas, canvas.getContext('2d')!);
+  if (!quality.ok) throw new Error('Retake photo');
+  await verifyOfflineMouth(canvas);
+}
+
+export async function fileToCanvas(file: Blob): Promise<HTMLCanvasElement> {
   const bitmap = await createImageBitmap(file);
+  if (bitmap.width * bitmap.height > 25000000) {
+    bitmap.close();
+    throw new Error('Photo too large');
+  }
   const scale = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(bitmap.width * scale);
@@ -734,7 +739,11 @@ async function fileToCanvas(file: Blob): Promise<HTMLCanvasElement> {
 export async function runOfflineScreening(file: Blob): Promise<OfflineScreeningResult> {
   const canvas = await fileToCanvas(file);
   const imageQuality = evaluateImageQualityClient(canvas, canvas.getContext('2d')!);
+  if (!imageQuality.ok) throw new Error(imageQuality.reason || 'Retake photo');
+  const embedding = await verifyOfflineMouth(canvas);
+  const patterns = androidDevice ? await extraScores(embedding) : undefined;
   const [oral, dental] = await Promise.allSettled([runOnDeviceMucosalInference(canvas, imageQuality), runOnDeviceDentalInference(canvas, imageQuality)]);
+  if (androidDevice && (oral.status === 'rejected' || dental.status === 'rejected')) throw new Error('Photo model unavailable');
   if (oral.status === 'rejected' && dental.status === 'rejected') throw oral.reason;
 
   let lesion: OfflineScreeningResult['lesion'] = null;
@@ -749,7 +758,7 @@ export async function runOfflineScreening(file: Blob): Promise<OfflineScreeningR
     lesion = {
       group: mapped.group,
       confidence: oral.value.confidence,
-      referralNeeded: mapped.risk !== 'low',
+      referralNeeded: oral.value.referToSpecialist,
       breakdown: [...totals.entries()].map(([group, probability]) => ({ group, probability })).sort((a, b) => b.probability - a.probability),
     };
     riskLevel = mapped.risk;
@@ -759,7 +768,7 @@ export async function runOfflineScreening(file: Blob): Promise<OfflineScreeningR
     : [];
   if (riskLevel === 'low' && dental.status === 'fulfilled' && dental.value.seeDentistRecommended) riskLevel = 'moderate';
   return {
-    lesion,
+    lesion, patterns,
     dental: dentalFindings,
     riskLevel,
     imageQuality,

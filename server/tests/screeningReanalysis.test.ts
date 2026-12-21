@@ -1,3 +1,4 @@
+import axios from 'axios';
 import crypto from 'node:crypto';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import request from 'supertest';
@@ -44,6 +45,11 @@ describe('Detailed re-analysis of a stored screening photo', () => {
     replSet = await createTestReplicaSet('rsReanalysis');
     await mongoose.connect(replSet.getUri());
     app = createApp();
+    // These tests isolate consent and persistence using synthetic bytes.
+    vi.spyOn(axios, 'post').mockImplementation(async (url: string) => {
+      if (url.endsWith('/validate-mouth')) return { data: { mouth_verified: true } };
+      throw new Error('Predictor offline in cloud fallback fixture');
+    });
     await User.create([
       { userId: 're_patient', username: 're_patient', fullName: 'Synthetic Patient', role: 'patient', patientId: PATIENT_ID, passwordHash: 'x', mfaEnabled: false, status: 'active' },
       { userId: 're_other', username: 're_other', fullName: 'Other Patient', role: 'patient', patientId: 'patient_other_02', passwordHash: 'x', mfaEnabled: false, status: 'active' },
@@ -61,10 +67,20 @@ describe('Detailed re-analysis of a stored screening photo', () => {
   }, 60000);
 
   afterAll(async () => {
+    vi.restoreAllMocks();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     await mongoose.disconnect();
     if (replSet) await replSet.stop();
+  });
+
+  it('stops a rejected stored photo before cloud re-analysis', async () => {
+    vi.mocked(axios.post).mockRejectedValueOnce({ isAxiosError: true, response: { status: 422, data: { detail: { code: 'MOUTH_PHOTO_REQUIRED' } } } });
+    const res = await request(app).post('/api/ai/screenings/' + originalId + '/reanalyze')
+      .set('Authorization', 'Bearer ' + patientToken).send({ clientId: crypto.randomUUID() });
+    expect(res.status).toBe(422);
+    expect(res.body.error.code).toBe('MOUTH_PHOTO_REQUIRED');
+    expect(await AiScreening.countDocuments({ reanalysisOf: originalId })).toBe(0);
   });
 
   it('shows a basic-only result as such, then creates a new detailed record without touching the original', async () => {

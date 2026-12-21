@@ -492,3 +492,16 @@ Owner-requested exact patient-ID lookup across facilities: implemented in `patie
 | REQ-SEC-ROUTE-COVERAGE | Every mounted route is in the capability table | `verifyAllExpressRoutesCovered` reports no missing routes; `'authenticated'` marks routes guarded in the handler | Implemented | `server/src/modules/auth/authorizationEngine.ts`; `server/tests/authorizationMatrix.test.ts` |
 | REQ-DRISHTI-01 | Drishti voice + camera screening | "Hey Drishti" wake word (opt-in); "open camera" voice command; auto-capture on a clear view (toggle); signed-in patients only, saved in their records; doctor match + booking | Implemented | `client/src/components/AIRobotAssistant/DrishtiScreening.tsx`, `DrishtiCamera.tsx`, `useWakeWord.ts`; `server/src/modules/consultation/doctorMatchRoutes.ts` |
 | REQ-GEO-02 | Complete village list by mandal and PIN | 3,311 LGD villages, PIN lookup, PIN/village auto-fill in registration | Implemented | `server/src/modules/reference/asrLgdVillages.ts`, `villageDirectory.ts`; `client/src/services/placeMatch.ts` |
+
+
+### Mouth photo verification
+
+- Direct oral and dental predictors, failed verification and corrupt uploads are covered by `ai_service/test_mouth_gate.py`.
+- Clinical screening, consent, cloud fallback, re-analysis and assistant rejection are covered by `server/tests/aiProvidersAndTrainedModels.test.ts`, `patientSelfConsent.test.ts`, `screeningReanalysis.test.ts` and `geminiIntegration.test.ts`.
+
+- Version 2 uses a normalized reference from 283 distinct, clear training examples accepted by the initial check. Run `python scripts/check_mouth_gate.py` to compare image acceptance after excluding byte-identical duplicates. The Testing folder was used for development. Validation is from the same dataset and cannot establish external validity.
+- In AI Screening Review, the treating doctor can select an existing photo, inspect the screening summary and submit a patient-visible note. The patient sees the note on the original result after reload. The local two-session browser check used the actual patient and doctor APIs with a seeded account for each role.
+
+## Local research model
+
+- The local add-on trains three image-level classifiers, withholds any that miss the validation criteria and leaves saved clinician assessments unchanged. See [training notes](LOCAL_PHOTO_REPORT.md), scripts/check_oral_patterns.py and server/tests/patternChecks.test.ts.

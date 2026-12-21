@@ -134,6 +134,10 @@
 @media (max-width: 1023px) {
   body:has(.adp-bottom-nav) .global-back-button { bottom: calc(84px + env(safe-area-inset-bottom, 0px)) !important; }
   body:has(.adp-bottom-nav) .ai-robot-floating-container { bottom: calc(84px + env(safe-area-inset-bottom, 0px)) !important; }
+  body:has(.adp-bottom-nav) .dd-panel {
+    max-height: calc(100vh - 184px);
+    max-height: calc(100dvh - 184px - env(safe-area-inset-bottom, 0px));
+  }
 }
 
 @media (min-width: 640px) {

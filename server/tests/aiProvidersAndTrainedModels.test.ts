@@ -99,9 +99,9 @@ describe('Trained models alongside cloud AI', () => {
   const oral = { label: 'suspected_malignant', confidence: 0.91, probabilities: { suspected_malignant: 0.91 }, refer_to_specialist: true, model_version: 'v4.1.0-test', is_placeholder: false, image_quality: { ok: true, reason: null, blur_score: 90, brightness: 120 } };
   const dental = { findings: [{ label: 'caries', probability: 0.4, threshold: 0.037, flagged: true }, { label: 'gingivitis', probability: 0.01, threshold: 0.029, flagged: false }], see_dentist_recommended: true, model_version: 'v4.0.0-test', is_placeholder: false, image_quality: { ok: true, reason: null } };
   const stubModels = (oralData: any, dentalData: any) => vi.spyOn(axios, 'post').mockImplementation(async (url: string) => {
-    const data = url.endsWith('/predict/dental') ? dentalData : oralData;
+    const data = url.endsWith('/validate-mouth') ? {} : url.endsWith('/predict/dental') ? dentalData : oralData;
     if (data instanceof Error) throw data;
-    return { data } as any;
+    return { data: { ...data, mouth_verified: true } } as any;
   });
 
   it('runs both trained models even when cloud AI answers, and keeps the cloud AI as the main result', async () => {
@@ -111,7 +111,8 @@ describe('Trained models alongside cloud AI', () => {
 
     const analysis = await analyzeOralScreeningImage(image);
 
-    expect(post).toHaveBeenCalledTimes(2);
+    expect(post).toHaveBeenCalledTimes(3);
+    expect(post.mock.calls[0][0]).toMatch(/\/validate-mouth$/);
     expect(analysis.geminiAnalysis?.riskTier).toBe('low_risk_support');
     expect(analysis.oralModel?.label).toBe('suspected_malignant');
     expect(analysis.dentalModel?.findings).toHaveLength(2);
@@ -137,6 +138,20 @@ describe('Trained models alongside cloud AI', () => {
     expect(cloudOnly.modelVersion).toBe('grok-vision-grok-4.7');
     expect(cloudOnly.oralModel).toBeUndefined();
     expect(toScreeningModules(cloudOnly).moduleA.label).toBe('low_risk_support');
+  });
+
+  it('does not send rejected or unverified images to cloud AI, even if configured', async () => {
+    vi.stubEnv('GEMINI_API_KEY', 'g');
+    const calls = stubProviders({ gemini: () => geminiReply(JSON.stringify(visionJson)) });
+    const post = vi.spyOn(axios, 'post');
+    post.mockRejectedValueOnce({ isAxiosError: true, response: { status: 422, data: { detail: { code: 'MOUTH_PHOTO_REQUIRED' } } } });
+    await expect(analyzeOralScreeningImage(image)).rejects.toMatchObject({ code: 'MOUTH_PHOTO_REQUIRED', statusCode: 422 });
+    post.mockResolvedValueOnce({ data: oral });
+    await expect(analyzeOralScreeningImage(image)).rejects.toMatchObject({ statusCode: 503 });
+    post.mockRejectedValueOnce(new Error('offline'));
+    await expect(analyzeOralScreeningImage(image)).rejects.toMatchObject({ statusCode: 503 });
+    expect(calls).toHaveLength(0);
+    expect(post).toHaveBeenCalledTimes(3);
   });
 
   it('never returns a made-up result when nothing could analyse the photo', async () => {

@@ -12,6 +12,7 @@ import {
   OralPhotoAnalysisResult,
   DoctorRecommendation,
 } from './geminiService.js';
+import { InvalidScreeningImageError, verifyMouthPhoto } from '../ai/aiAnalysisService.js';
 import { logger } from '../../config/logger.js';
 import { z } from 'zod';
 import { validate } from '../../middleware/validate.js';
@@ -26,6 +27,16 @@ import {
 } from './speechToText.js';
 
 export const assistantRouter = Router();
+
+async function verifyAssistantPhoto(value: string, mimeType: string): Promise<string> {
+  const encoded = typeof value === 'string' ? value.replace(/^data:image\/(?:jpe?g|png);base64,/i, '') : '';
+  const buffer = Buffer.from(encoded, 'base64');
+  if (!buffer.length || buffer.length > 8 * 1024 * 1024) {
+    throw new InvalidScreeningImageError('Please choose a JPEG or PNG photo up to 8 MB.');
+  }
+  await verifyMouthPhoto({ buffer, filename: 'photo.jpg', mimeType });
+  return buffer.toString('base64');
+}
 
 const photoUpload = multer({
   storage: multer.memoryStorage(),
@@ -310,11 +321,12 @@ assistantRouter.post(
       // CASE 1: Oral Photo Attached for Visual Screening & Doctor Recommendation
       // =========================================================================
       if (rawImage) {
+        const verifiedPhoto = await verifyAssistantPhoto(rawImage, mimeType);
         let photoResult: OralPhotoAnalysisResult;
         if (isAnyAiProviderConfigured()) {
           try {
             photoResult = await analyzeOralPhotoWithGemini({
-              imageBase64: rawImage,
+              imageBase64: verifiedPhoto,
               mimeType,
               patientNote: rawInput,
               language: lang,
@@ -1480,6 +1492,7 @@ assistantRouter.post(
         return;
       }
 
+      base64 = await verifyAssistantPhoto(base64, mime);
       let result: OralPhotoAnalysisResult;
       if (isAnyAiProviderConfigured()) {
         try {

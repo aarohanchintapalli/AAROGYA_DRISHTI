@@ -409,6 +409,16 @@ The 252 deduplicated endpoints are structured across 24 core service modules:
 
 The AI Engine provides comprehensive community-level screening combining mucosal lesions, dental findings, and patient-reported risk factors.
 
+### Mouth photo verification
+
+The local AI service checks image readability, brightness, focus and mouth content before either predictor runs. `POST /validate-mouth` accepts the multipart field `image` and returns `{"mouth_verified":true}` on success. Both `/predict` and `/predict/dental` repeat the check and include the same marker on success. Use the updated API and AI service together.
+
+- HTTP 422 with `MOUTH_PHOTO_REQUIRED` requests a new close-up. The checker can reject genuine photos and can miss unrelated images. It cannot verify authenticity or patient identity.
+- HTTP 422 with `IMAGE_QUALITY_REJECTED` requests a clearer image. FastAPI rejects corrupt files with 400 and oversized files with 413.
+- HTTP 503 stops screening if the local checker is unavailable. The assistant and cloud descriptions require local verification first.
+
+The browser and Python service use the same CLIP ViT-B/32 vision model and reference vectors in `client/public/models/mouth-clip-v1.onnx` and `mouth-gate-v2.json`. Allow about 89 MB for the additional offline assets. To regenerate them, install the AI requirements plus `tokenizers==0.21.4` and run `python scripts/prepare_mouth_gate.py`. This downloads pinned assets from [Xenova CLIP](https://huggingface.co/Xenova/clip-vit-base-patch32) during setup only. The local checker compares similarity to oral and non-oral prompts. The direct check requires a score of at least 0.298 and a lead of at least 0.004. Version 2 also accepts borderline examples scoring at least 0.296 with a margin of at least −0.004 when cosine similarity to the training reference reaches 0.83. These experimental thresholds measure image content. They do not measure medical risk.
+
 ### 25.1 Module A: Mucosal Lesion Analysis
 - `POST /api/ai/analyze` (or `/api/v1/ai/analyze`)
   - **Auth:** Required (ASHA, ANM, MO, Specialist, Admin).
@@ -416,7 +426,7 @@ The AI Engine provides comprehensive community-level screening combining mucosal
   - **Body Params:** `patientId`, `hospitalId`, `clientId` (UUID v4), `consentGiven` (mandatory true).
   - **Model:** EfficientNet-B0 backbone with configurable classes loaded from `config/lesion_classes.json` (defaults: `normal`, `benign_inflammatory`, `opmd`, `suspected_malignant`).
   - **Response:** `{ label, confidence, probabilities, refer_to_specialist, model_version, source: "server" | "on-device", image_quality }`.
-  - **Fallback:** Returns 502 with `{ fallbackToOffline: true }` if Python FastAPI microservice is offline, prompting frontend to execute WASM on-device inference.
+  - On-device screening requires the cached mouth checker. Server rejection never triggers an offline retry.
 
 ### 25.2 Module B: Dental Multi-Label Examination
 - `POST /api/ai/analyze-dental` (or `/api/v1/ai/analyze-dental`)
@@ -696,3 +706,8 @@ The ASHA/ANM register form (`#/field/register`) has a **MOCK** Aadhaar scan. It 
 - `GET /api/v1/patient/easy/places` now lists all LGD villages with their `pincode`. Registration accepts `mandalId: mandal_gurthedu`.
 - Offline: the client keeps the last response of read-only field screens on the device (IndexedDB `apiCache`, per user, cleared on logout). Screenings taken offline are stored encrypted in `screeningOutbox` and uploaded to `POST /api/ai/analyze` with the same `clientId`, so a retry never duplicates. A consent recorded offline is posted to `POST /api/v1/consent` first. Auto-sync runs when the connection returns, when the app is foregrounded, every 60 s, and on service-worker Background or Periodic Sync.
 - Sessions: the refresh token is a sliding window, `REFRESH_TOKEN_TTL_DAYS` (default 180, max 365). An expired access token is refreshed automatically by the portal API helper.
+
+
+## Local research model
+
+Loopback only on port 8001. POST /patterns accepts the same image multipart field as /predict, checks quality and mouth content, and returns version, simulation, mouth_verified and patterns. Each enabled pattern includes key, score, cutoff and flagged. Invalid files and non-mouth photos return an error without scores. GET /metrics reads the locally recorded evaluation. The service receives no authentication tokens or patient identifiers and does not access patient records. See [training notes](LOCAL_PHOTO_REPORT.md).

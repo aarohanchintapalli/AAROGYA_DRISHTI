@@ -1,3 +1,4 @@
+import axios from 'axios';
 import crypto from 'node:crypto';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import request from 'supertest';
@@ -27,6 +28,11 @@ describe('Patient self-consent for their own photo analysis', () => {
     replSet = await createTestReplicaSet('rsSelfConsent');
     await mongoose.connect(replSet.getUri());
     app = createApp();
+    // These tests isolate consent and persistence using synthetic bytes.
+    vi.spyOn(axios, 'post').mockImplementation(async (url: string) => {
+      if (url.endsWith('/validate-mouth')) return { data: { mouth_verified: true } };
+      throw new Error('Predictor offline in cloud fallback fixture');
+    });
     await User.create([
       { userId: 'sc_pat', username: 'sc_pat', fullName: 'Synthetic Patient', role: 'patient', patientId: 'PAT-SC-1', hospitalId: 'hosp_sc', passwordHash: 'x', status: 'active' },
       { userId: 'sc_asha', username: 'sc_asha', fullName: 'Synthetic ASHA', role: 'asha', hospitalId: 'hosp_sc', passwordHash: 'x', status: 'active' },
@@ -81,6 +87,7 @@ describe('Patient self-consent for their own photo analysis', () => {
   }, 60000);
 
   afterAll(async () => {
+    vi.restoreAllMocks();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     await mongoose.disconnect();
@@ -89,6 +96,17 @@ describe('Patient self-consent for their own photo analysis', () => {
 
   const analyze = (token: string, patientId: string, consentGiven: string) => request(app).post('/api/ai/analyze').set('Authorization', `Bearer ${token}`)
     .field('patientId', patientId).field('consentGiven', consentGiven).field('clientId', crypto.randomUUID()).attach('image', JPEG, { filename: 'mouth.jpg', contentType: 'image/jpeg' });
+
+  it('rejects unrelated photos before saving a screening or contacting cloud AI', async () => {
+    vi.mocked(axios.post).mockRejectedValueOnce({ isAxiosError: true, response: { status: 422, data: { detail: { code: 'MOUTH_PHOTO_REQUIRED' } } } });
+    const res = await analyze(patientToken, 'PAT-SC-1', 'true');
+    expect(res.status).toBe(422);
+    expect(res.body.error.code).toBe('MOUTH_PHOTO_REQUIRED');
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(await Consent.countDocuments({ patientId: 'PAT-SC-1' })).toBe(0);
+    const history = await request(app).get('/api/ai/screenings?patientId=PAT-SC-1').set('Authorization', 'Bearer ' + patientToken);
+    expect(history.body.data).toHaveLength(0);
+  });
 
   it('blocks staff without recorded consent, even if they tick consent', async () => {
     const res = await analyze(ashaToken, 'PAT-SC-1', 'true');

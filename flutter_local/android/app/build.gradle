@@ -1,0 +1,42 @@
+plugins {
+    id 'com.android.application'
+    id 'dev.flutter.flutter-gradle-plugin'
+}
+def local = file('../../../android-local/app')
+android {
+    namespace 'org.itda.drishtiflutter'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'org.itda.drishtiflutter'
+        minSdk 28
+        targetSdk 35
+        versionCode flutter.versionCode
+        versionName flutter.versionName
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    buildTypes {
+        release {
+            signingConfig signingConfigs.debug
+            minifyEnabled false
+            shrinkResources false
+        }
+    }
+    androidResources { noCompress += ['onnx','wasm'] }
+    sourceSets.main {
+        java.srcDir new File(local,'src/main/java')
+        res.srcDir new File(local,'src/main/res')
+        assets.srcDir new File(local,'build/render132/offlineAssets')
+    }
+}
+preBuild.doFirst {
+    if (!new File(local,'build/render132/offlineAssets/villages.json').exists())
+        throw new GradleException('Run android-local/build-local.ps1 first.')
+}
+dependencies {
+    implementation 'androidx.core:core:1.15.0'
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.22.0'
+}
+flutter { source '../..' }

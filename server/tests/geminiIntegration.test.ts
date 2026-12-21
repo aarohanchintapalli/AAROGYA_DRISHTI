@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import axios from 'axios';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
 import { isGeminiConfigured } from '../src/modules/assistant/geminiService.js';
@@ -6,6 +7,14 @@ import { offlineAnalyzeOralPhoto } from '../src/modules/assistant/assistantRoute
 
 describe('Gemini Multimodal Vision & Chatbot Backend Integration', () => {
   const app = createApp();
+  afterEach(() => { vi.restoreAllMocks(); });
+  it.each(['/query', '/analyze-photo'])('blocks non-mouth input before assistant fallback at %s', async path => {
+    vi.spyOn(axios, 'post').mockRejectedValueOnce({ isAxiosError: true, response: { status: 422, data: { detail: { code: 'MOUTH_PHOTO_REQUIRED' } } } });
+    const res = await request(app).post('/api/v1/assistant' + path).send({ imageBase64: 'YWJj', message: 'Check my mouth' });
+    expect(res.status).toBe(422);
+    expect(res.body.error.code).toBe('MOUTH_PHOTO_REQUIRED');
+    expect(res.body.data?.photoAnalysis).toBeUndefined();
+  });
   it('detects whether GEMINI_API_KEY is configured in environment', () => {
     const configured = isGeminiConfigured();
     expect(typeof configured).toBe('boolean');
@@ -41,6 +50,7 @@ describe('Gemini Multimodal Vision & Chatbot Backend Integration', () => {
 
   it('POST /api/v1/assistant/query accepts imageBase64 and returns doctor recommendation', async () => {
     // 1x1 transparent PNG base64
+    vi.spyOn(axios, 'post').mockResolvedValueOnce({ data: { mouth_verified: true } });
     const samplePngBase64 =
       'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
@@ -63,6 +73,7 @@ describe('Gemini Multimodal Vision & Chatbot Backend Integration', () => {
   });
 
   it('POST /api/v1/assistant/analyze-photo handles direct photo screening requests', async () => {
+    vi.spyOn(axios, 'post').mockResolvedValueOnce({ data: { mouth_verified: true } });
     const samplePngBase64 =
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 

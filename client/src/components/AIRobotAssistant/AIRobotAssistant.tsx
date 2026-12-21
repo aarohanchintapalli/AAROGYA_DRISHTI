@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { RobotCharacter, RobotState } from './RobotCharacter';
 import { AssistantChatPanel } from './AssistantChatPanel';
+import { androidDevice } from '../../services/deviceInference';
 import { ChatMessage } from './AssistantMessages';
 import { useLanguage } from './useLanguage';
 import { askAssistant, fetchServerSpeechSupport, transcribeSpeech } from './assistantService';
@@ -90,9 +91,12 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
     return localStorage.getItem(STORAGE_MIN_KEY) === 'true';
   });
   const [isMuted, setIsMuted] = useState<boolean>(() => {
+    if (!window.speechSynthesis) return true;
     return localStorage.getItem(STORAGE_MUTE_KEY) === 'true';
   });
   const [isContinuousConversation, setIsContinuousConversation] = useState<boolean>(() => {
+    // The local Android WebView has no recording permission or speech upload service.
+    if (androidDevice) return false;
     const saved = localStorage.getItem(STORAGE_CONTINUOUS_KEY);
     return saved !== null ? saved === 'true' : true; // Default ON
   });
@@ -263,7 +267,7 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
 
       // 4. Query Assistant Backend with conversation history and optional photo
       try {
-        const historyPayload = messages.slice(-6).map((m) => ({
+        const historyPayload = messages.filter(m => m.id !== 'welcome-msg').slice(-6).map((m) => ({
           sender: m.sender,
           text: m.text,
           language: m.language,
@@ -428,7 +432,7 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
 
   useEffect(() => {
     voiceEngineRef.current?.setAutoDetect(
-      langMode === 'auto' && serverSpeech
+      (androidDevice || langMode === 'auto') && serverSpeech
         ? (audio, hint) => transcribeSpeech(audio, hint, authTokenRef.current)
         : null
     );
@@ -520,7 +524,7 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
 
   // "Hey Drishti" / "Hello Drishti": open the assistant, greet in the user's language and listen for the request.
   useWakeWord({
-    enabled: wakeEnabled,
+    enabled: !androidDevice && wakeEnabled,
     paused: isListening || isSpeaking || isThinking || isTranscribing || Boolean(screening),
     lang: currentLang,
     onWake: () => {
@@ -684,7 +688,7 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
     ? 'hover'
     : 'idle';
 
-  const isVoiceSupported = voiceEngineRef.current?.isSpeechRecognitionSupported() ?? false;
+  const isVoiceSupported = androidDevice ? serverSpeech && !!navigator.mediaDevices?.getUserMedia : !!voiceEngineRef.current?.isSpeechRecognitionSupported();
 
   // Localized status text
   const voiceLangKey: VoiceLanguageCode = currentLang === 'te' ? 'te' : currentLang === 'hi' ? 'hi' : 'en';
@@ -708,7 +712,7 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
             ? { ...m, text: SUPPORTED_LANGUAGES[currentLang]?.sampleGreeting || m.text, language: currentLang, suggestedActions: SUPPORTED_LANGUAGES[currentLang]?.suggestedQuestions || m.suggestedActions }
             : m)}
           wakeEnabled={wakeEnabled}
-          onToggleWake={() => setWakeEnabled((value) => { try { localStorage.setItem(WAKE_KEY, value ? 'off' : 'on'); } catch { /* ignore */ } return !value; })}
+          onToggleWake={androidDevice ? undefined : () => setWakeEnabled((value) => { try { localStorage.setItem(WAKE_KEY, value ? 'off' : 'on'); } catch { /* ignore */ } return !value; })}
           onOpenScreening={() => setScreening({})}
           robotState={effectiveRobotState}
           currentLang={currentLang}
@@ -730,7 +734,7 @@ export const AIRobotAssistant: React.FC<AIRobotAssistantProps> = ({
           onResumeVoice={handleResumeVoice}
           onStopVoice={handleStopVoice}
           onReplayVoice={handleReplayVoice}
-          onToggleSpeakMessage={handleToggleSpeakMessage}
+          onToggleSpeakMessage={window.speechSynthesis ? handleToggleSpeakMessage : undefined}
           speakingMessageId={speakingMessageId}
           voiceErrorMessage={voiceErrorMessage}
           onDismissVoiceError={() => setVoiceErrorMessage(null)}

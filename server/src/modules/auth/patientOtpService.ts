@@ -250,6 +250,18 @@ export class PatientOtpService {
     otpStore.delete(memKey);
     otpStore.delete(cleanPhone);
 
+    return PatientOtpService.createSessionForVerifiedPhone({ cleanPhone, purpose, deviceId, deviceName, userAgent, ip });
+  }
+
+  // Internal session creation only. Both OTP flows must first verify and consume their own challenge.
+  static async createSessionForVerifiedPhone({ cleanPhone, purpose, deviceId, deviceName, userAgent = 'Unknown', ip = '127.0.0.1' }: {
+    cleanPhone: string;
+    purpose: OtpPurpose;
+    deviceId?: string;
+    deviceName?: string;
+    userAgent?: string;
+    ip?: string;
+  }) {
     if (purpose === 'LOGIN' && mongoose.connection && mongoose.connection.readyState === 1) {
       const phoneCandidates = [cleanPhone, cleanPhone.slice(-10), `+91${cleanPhone.slice(-10)}`];
       const registeredUser = await User.findOne({ role: 'patient', phone: { $in: phoneCandidates } });

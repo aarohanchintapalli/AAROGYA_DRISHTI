@@ -53,6 +53,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   const [lesionType, setLesionType] = useState<string>('whitePatch');
   const [anatomicalSite, setAnatomicalSite] = useState<string>('buccalMucosa');
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+  const [photoError, setPhotoError] = useState('');
   const [isAnalyzingPhoto, setIsAnalyzingPhoto] = useState<boolean>(false);
   const [aiPhotoAnalysis, setAiPhotoAnalysis] = useState<any | null>(null);
 
@@ -95,6 +96,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       const reader = new FileReader();
       reader.onload = (uploadEvent) => {
         setPhotoPreview(uploadEvent.target?.result as string);
+        setPhotoError('');
         setAiPhotoAnalysis(null);
       };
       reader.readAsDataURL(file);
@@ -104,6 +106,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   // Real-time Oral Photo Analysis via Gemini Multimodal Vision API
   const handleAnalyzePhotoWithAi = async () => {
     if (!photoPreview || isAnalyzingPhoto) return;
+    setPhotoError('');
+    setAiPhotoAnalysis(null);
     setIsAnalyzingPhoto(true);
     try {
       const res = await fetch('/api/v1/assistant/analyze-photo', {
@@ -119,9 +123,12 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       const json = await res.json();
       if (json.success && json.data) {
         setAiPhotoAnalysis(json.data);
+      } else {
+        setPhotoError(json.error?.code === 'MOUTH_PHOTO_REQUIRED'
+          ? t('portal.screening.mouthRequired') : json.error?.message || t('portal.screening.checkUnavailable'));
       }
     } catch {
-      // Handled gracefully
+      setPhotoError(t('portal.screening.checkUnavailable'));
     } finally {
       setIsAnalyzingPhoto(false);
     }
@@ -576,6 +583,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             )}
 
             {/* AI Vision Analysis & Doctor Referral Card */}
+            {photoError && <p role="alert">{photoError}</p>}
             {aiPhotoAnalysis && (
               <div
                 className="ai-analysis-feedback-card"
