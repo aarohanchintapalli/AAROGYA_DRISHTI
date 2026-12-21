@@ -96,6 +96,27 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // A deployment changes the hashed scripts referenced by the HTML. Always
+  // check the current portal shell online, keeping only its public HTML offline.
+  if (url.origin === self.location.origin && event.request.mode === 'navigate') {
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE_NAME);
+      try {
+        const response = await fetch(event.request, { cache: 'no-cache' });
+        if (response.ok && !response.redirected && !url.search &&
+            ['/', '/index.html'].includes(url.pathname) &&
+            response.headers.get('content-type')?.includes('text/html')) {
+          await cache.put('/index.html', response.clone()).catch(() => {});
+        }
+        if (response.status < 500) return response;
+        return (await cache.match('/index.html')) || response;
+      } catch {
+        return (await cache.match('/index.html')) || (await cache.match('/')) || Response.error();
+      }
+    })());
+    return;
+  }
+
   // 4. App Shell & Static Asset Caching
   event.respondWith(
     caches.match(event.request).then((cachedResponse) => {

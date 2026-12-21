@@ -20,6 +20,8 @@ services:
   # -----------------------------------------------------------------------
   - type: web
     name: aarogya-drishti-ai
+    branch: android-integrated
+    autoDeployTrigger: commit
     runtime: python
     plan: free
     region: singapore
@@ -38,6 +40,8 @@ services:
   # -----------------------------------------------------------------------
   - type: web
     name: aarogya-drishti-api
+    branch: android-integrated
+    autoDeployTrigger: commit
     runtime: node
     plan: free
     region: singapore
@@ -107,6 +111,8 @@ services:
   # -----------------------------------------------------------------------
   - type: web
     name: aarogya-drishti-web
+    branch: android-integrated
+    autoDeployTrigger: commit
     runtime: static
     buildCommand: >-
       npm ci --include=dev &&
