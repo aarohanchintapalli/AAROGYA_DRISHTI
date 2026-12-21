@@ -250,7 +250,7 @@ export const LiveAppointmentRoom: React.FC<{ appointmentId: string; role: 'patie
       const response = await fetch(`/api/ai/screenings/${encodeURIComponent(capture.screeningId)}/reanalyze`, { method: 'POST', headers: { Authorization: `Bearer ${accessToken()}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ clientId: crypto.randomUUID(), language: storedLang() }) });
       const body = await response.json();
       if (!response.ok || !body?.success) throw new Error(body?.error?.message || 'Regeneration failed.');
-      const detailed = await fetch(`/api/ai/screenings/${encodeURIComponent(body.data.screeningId)}/summary`, { headers: { Authorization: `Bearer ${accessToken()}` } });
+      const detailed = await fetch(`/api/ai/screenings/${encodeURIComponent(body.data.screeningId)}/summary?lang=${storedLang()}`, { headers: { Authorization: `Bearer ${accessToken()}` } });
       const report = await detailed.json(); if (!detailed.ok || !report?.success) throw new Error(report?.error?.message || 'Report could not be loaded.');
       setCaptures(prev => prev.map(c => c.captureId === capture.captureId ? { ...c, busy: false, screeningId: body.data.screeningId, summary: report.data, impression: report.data.summary || report.data.observedCondition || '', clinicianNotes: '', approved: false } : c));
     } catch (e) { setCaptures(prev => prev.map(c => c.captureId === capture.captureId ? { ...c, busy: false } : c)); setError(e instanceof Error ? e.message : 'Regeneration failed.'); }

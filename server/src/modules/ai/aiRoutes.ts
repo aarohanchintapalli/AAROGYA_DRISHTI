@@ -18,7 +18,8 @@ import { logger } from '../../config/logger.js';
 import { Consent } from '../consent/consentModel.js';
 import { analyzeOralScreeningImage, AiProviderUnavailableError, cloudModelVersion, InvalidScreeningImageError, runDentalModel, runTrainedModels, toScreeningModules } from './aiAnalysisService.js';
 import { getModelCard } from './modelEvaluation.js';
-import { buildPatientScreeningSummary } from './patientScreeningSummary.js';
+import { buildPatientScreeningSummary, SummaryLanguage, summaryLanguage } from './patientScreeningSummary.js';
+import { localizeSummary } from './screeningTranslation.js';
 import { FIELD_WORKER_ROLES, getWorkerAccessiblePatient } from '../patient/workerPatientScope.js';
 
 export const aiRouter = Router();
@@ -166,8 +167,8 @@ async function validatePatientScreeningAccess(
   return hospitalId;
 }
 
-function buildWorkerScreeningSummary(screening: any) {
-  const summary = buildPatientScreeningSummary(screening);
+function buildWorkerScreeningSummary(screening: any, language: SummaryLanguage = 'en') {
+  const summary = buildPatientScreeningSummary(screening, language);
   return {
     screeningId: summary.screeningId,
     createdAt: summary.createdAt,
@@ -180,6 +181,7 @@ function buildWorkerScreeningSummary(screening: any) {
       reviewedAt: summary.clinicianReview.reviewedAt,
     },
     disclaimer: summary.disclaimer,
+    textLanguage: summary.textLanguage,
   };
 }
 
@@ -736,8 +738,11 @@ aiRouter.get('/screenings/:screeningId/summary', requireAuth, async (req: Reques
       res.envelopeError('HOSPITAL_SCOPE_DENIED', 'This screening belongs to another facility.', undefined, 403);
       return;
     }
+    // ?lang=en|te|hi — fixed labels come in that language and the AI text is translated (cached) when needed.
+    const language = summaryLanguage(req.query.lang);
+    const built = FIELD_WORKER_ROLES.has(role) ? buildWorkerScreeningSummary(screening, language) : buildPatientScreeningSummary(screening, language);
     res.envelope({
-      ...(FIELD_WORKER_ROLES.has(role) ? buildWorkerScreeningSummary(screening) : buildPatientScreeningSummary(screening)),
+      ...(await localizeSummary(screening.screeningId, built, language)),
       modelCard: getModelCard(),
     }, 'Screening summary retrieved');
   } catch (err: any) {
@@ -869,7 +874,7 @@ aiRouter.get('/screenings', requireAuth, async (req: Request, res: Response): Pr
 
     if (FIELD_WORKER_ROLES.has(req.user!.role)) {
       res.envelope(
-        screenings.map(buildWorkerScreeningSummary),
+        screenings.map((screening) => buildWorkerScreeningSummary(screening, summaryLanguage(req.query.lang))),
         'Patient screening history retrieved safely'
       );
       return;

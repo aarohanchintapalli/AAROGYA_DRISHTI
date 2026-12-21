@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { LanguageCode } from '../../i18n';
 import { Card, Empty, Notice, PageHeader, Skeleton } from '../PortalShell';
 import { Icon } from '../icons';
-import { api, fmtDate, fmtTime, newMutationId, Translate, useApi } from '../lib';
+import { api, fmtDate, fmtTime, newMutationId, Translate, useApi, isQueuedOffline } from '../lib';
 
 interface Slot {
   slotId: string; startTime: string; endTime: string; durationMinutes: number; status: 'available' | 'booked' | 'past';
@@ -42,7 +42,7 @@ export const AvailabilityPage: React.FC<{ t: Translate; lang: LanguageCode }> = 
       });
       setMessage({ tone: 'success', text: t('avail.published', { n: result.created }) });
       await reload();
-    } catch (e) { setMessage({ tone: 'error', text: e instanceof Error ? e.message : t('common.error') }); }
+    } catch (e) { setMessage({ tone: isQueuedOffline(e) ? 'success' : 'error', text: e instanceof Error ? e.message : t('common.error') }); }
     finally { setBusy(false); }
   };
 

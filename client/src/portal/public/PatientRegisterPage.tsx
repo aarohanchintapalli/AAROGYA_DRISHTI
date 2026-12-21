@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { LanguageCode } from '../../i18n';
 import { extractIdentityFromImages, prepareIdentityOcr } from '../../services/localIdentityOcr';
 import { CardCamera } from '../CardCamera';
+import { matchPlace } from '../../services/placeMatch';
 import { isValidAadhaarNumber } from '../../services/aadhaarQr';
 import { Icon } from '../icons';
 import { makeT, newMutationId, Translate } from '../lib';
@@ -9,7 +10,7 @@ import { AuthResult, formatAbha, OtpBoxes, PublicShell, publicApi } from './Publ
 
 type Method = 'aadhaar' | 'abha' | 'mobile';
 type Step = 'method' | 'card' | 'abha' | 'mobile' | 'details' | 'done';
-interface Mandal { mandalId: string; name: string; nameTe: string; nameHi: string; villages: Array<{ name: string; nameTe: string }> }
+interface Mandal { mandalId: string; name: string; nameTe: string; nameHi: string; villages: Array<{ name: string; nameTe: string; pincode?: string | null }> }
 
 const digitsOnly = (value: string, max: number) => value.replace(/\D/g, '').slice(0, max);
 
@@ -97,8 +98,9 @@ export const PatientRegisterPage: React.FC<{ lang: LanguageCode; onChangeLang: (
         address: fields.address || prev.address,
         pincode: fields.pincode || prev.pincode,
       }));
-      const matched = places.find((m) => fields.mandal && m.name.toLowerCase().includes(fields.mandal.toLowerCase()));
-      if (matched) setForm((prev) => ({ ...prev, mandalId: matched.mandalId }));
+      // PIN + village name from the card pick the mandal and village from the LGD village list.
+      const place = matchPlace(places, { pincode: fields.pincode, village: fields.village || fields.locality, mandal: fields.mandal });
+      if (place.mandalId) setForm((prev) => ({ ...prev, mandalId: place.mandalId!, village: place.village || '', otherVillage: false }));
       if (fields.aadhaarNumber) setAadhaar(fields.aadhaarNumber.replace(/\D/g, '').replace(/(\d{4})(?=\d)/g, '$1 '));
     } catch (e: any) { setError(e?.message || t('common.error')); }
     finally { setProgress(null); }
@@ -205,6 +207,14 @@ export const PatientRegisterPage: React.FC<{ lang: LanguageCode; onChangeLang: (
                 {(['female', 'male', 'other'] as const).map((g) => <button key={g} type="button" aria-pressed={form.gender === g} onClick={() => set('gender', g)}>{t(`public.reg.${g}`)}</button>)}
               </div>
             </fieldset>
+            <label className="adp-field adp-field-xl">{t('public.reg.pincode')}
+              <input inputMode="numeric" maxLength={6} value={form.pincode} placeholder="531024" onChange={(e) => {
+                const pin = e.target.value.replace(/\D/g, '').slice(0, 6);
+                const place = pin.length === 6 ? matchPlace(places, { pincode: pin }) : {};
+                setForm((prev) => ({ ...prev, pincode: pin, ...(place.mandalId && place.mandalId !== prev.mandalId ? { mandalId: place.mandalId, village: place.village || '', otherVillage: false } : place.village ? { village: place.village } : {}) }));
+              }} />
+              {/^[1-9]\d{5}$/.test(form.pincode) && mandal && <small>{t('public.reg.pinVillages', { n: mandal.villages.filter((v) => v.pincode === form.pincode).length })}</small>}
+            </label>
             <label className="adp-field adp-field-xl">{t('public.reg.mandal')}
               <select required value={form.mandalId} onChange={(e) => { set('mandalId', e.target.value); set('village', ''); set('otherVillage', false); }}>
                 <option value="">{t('public.reg.chooseMandal')}</option>
@@ -213,9 +223,18 @@ export const PatientRegisterPage: React.FC<{ lang: LanguageCode; onChangeLang: (
             </label>
             {mandal && (mandal.villages.length > 0 && !form.otherVillage ? (
               <label className="adp-field adp-field-xl">{t('public.reg.village')}
-                <select required value={form.village} onChange={(e) => (e.target.value === '__other' ? (set('otherVillage', true), set('village', '')) : set('village', e.target.value))}>
+                <select required value={form.village} onChange={(e) => {
+                  if (e.target.value === '__other') { set('otherVillage', true); set('village', ''); return; }
+                  const picked = mandal.villages.find((v) => v.name === e.target.value);
+                  setForm((prev) => ({ ...prev, village: e.target.value, ...(picked?.pincode && !/^[1-9]\d{5}$/.test(prev.pincode) ? { pincode: picked.pincode } : {}) }));
+                }}>
                   <option value="">{t('public.reg.chooseVillage')}</option>
-                  {mandal.villages.map((v) => <option key={v.name} value={v.name}>{placeName(v)}</option>)}
+                  {/^[1-9]\d{5}$/.test(form.pincode) && mandal.villages.some((v) => v.pincode === form.pincode) ? (
+                    <>
+                      <optgroup label={t('public.reg.pinGroup', { pin: form.pincode })}>{mandal.villages.filter((v) => v.pincode === form.pincode).map((v) => <option key={v.name} value={v.name}>{placeName(v)}</option>)}</optgroup>
+                      <optgroup label={t('public.reg.otherVillagesGroup')}>{mandal.villages.filter((v) => v.pincode !== form.pincode).map((v) => <option key={v.name} value={v.name}>{placeName(v)}</option>)}</optgroup>
+                    </>
+                  ) : mandal.villages.map((v) => <option key={v.name} value={v.name}>{placeName(v)}</option>)}
                   <option value="__other">{t('public.reg.otherVillage')}</option>
                 </select>
               </label>

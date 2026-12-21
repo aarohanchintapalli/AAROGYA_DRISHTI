@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { LanguageCode, translations } from '../i18n';
+import { db } from '../db/aarogyaDb';
+import { refreshStoredAuth } from '../utils/session';
+import { offlineReplayable, queueOfflineRequest } from '../offline/requestOutbox';
 
 /* ---------- Auth token ---------- */
 export function accessToken(): string {
@@ -15,14 +18,65 @@ export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly code?: string) { super(message); }
 }
 
-export async function api<T = any>(path: string, init: RequestInit = {}): Promise<T> {
+/*
+ * Read-only screens a field worker needs without internet. Their last good response is kept on this device
+ * (IndexedDB, per user, cleared on logout) and returned when the network is down.
+ */
+const OFFLINE_READ_DENY = [/^\/api\/v1\/auth\//, /^\/api\/v1\/otp/, /^\/api\/v1\/storage\//, /^\/api\/v1\/consultation-sessions\/[^/]+\/(token|join)/, /^\/api\/v1\/consultations\/direct-calls/, /\/files\//];
+const cacheKey = (path: string) => {
+  let user = 'anon';
+  try { const stored = JSON.parse(localStorage.getItem('aarogya_user') || '{}'); user = stored.userId || stored.id || 'anon'; } catch { /* anon */ }
+  return `${user}|${path}`;
+};
+// Every read-only screen of every portal (patient, doctor, admin, field) keeps its last copy, except sign-in, files and live calls.
+const isOfflineReadable = (path: string, init: RequestInit) => (!init.method || init.method === 'GET') && path.startsWith('/api/') && !OFFLINE_READ_DENY.some((rule) => rule.test(path));
+
+export const OFFLINE_ERROR_CODE = 'OFFLINE';
+export const OFFLINE_MESSAGE = 'No internet connection';
+export const QUEUED_OFFLINE_CODE = 'QUEUED_OFFLINE';
+export const QUEUED_MESSAGE = 'Saved on this phone. It will be sent automatically when internet returns.';
+const queuedMessage = () => {
+  let lang: LanguageCode = 'en';
+  try { const v = localStorage.getItem('aarogya_language'); if (v === 'te' || v === 'hi') lang = v; } catch { /* default */ }
+  return makeT(lang)('offline.queued');
+};
+export const isQueuedOffline = (error: unknown) => error instanceof ApiError && error.code === QUEUED_OFFLINE_CODE;
+export const isNetworkError = (error: unknown) => error instanceof ApiError ? error.code === OFFLINE_ERROR_CODE : error instanceof TypeError;
+
+async function send(path: string, init: RequestInit): Promise<Response> {
   const headers: Record<string, string> = { Authorization: `Bearer ${accessToken()}`, ...(init.headers as Record<string, string> || {}) };
   if (init.body && !(init.body instanceof FormData) && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
-  const response = await fetch(path, { ...init, headers });
+  return fetch(path, { ...init, headers });
+}
+
+export async function api<T = any>(path: string, init: RequestInit = {}): Promise<T> {
+  const offlineReadable = isOfflineReadable(path, init);
+  let response: Response;
+  try {
+    response = await send(path, init);
+    // Expired access token: refresh once and retry, so the user stays signed in until they log out.
+    if (response.status === 401) {
+      const refreshed = await refreshStoredAuth().catch(() => null);
+      if (refreshed) response = await send(path, init);
+    }
+  } catch (cause) {
+    if (offlineReadable) {
+      const cached = await db.apiCache.get(cacheKey(path)).catch(() => undefined);
+      if (cached) return cached.data as T;
+    }
+    // Actions the server can replay safely are saved and sent automatically when the connection returns.
+    const replay = offlineReplayable(init.method || 'GET', path, init.body);
+    if (replay) {
+      await queueOfflineRequest(init.method || 'GET', path, init.body as string | undefined, replay.label, replay.key);
+      throw new ApiError(queuedMessage(), 0, QUEUED_OFFLINE_CODE);
+    }
+    throw new ApiError(cause instanceof Error && cause.name === 'AbortError' ? 'Request cancelled' : OFFLINE_MESSAGE, 0, OFFLINE_ERROR_CODE);
+  }
   const payload = await response.json().catch(() => null);
   if (!response.ok || !payload?.success) {
     throw new ApiError(payload?.error?.message || payload?.message || `Request failed (${response.status})`, response.status, payload?.error?.code);
   }
+  if (offlineReadable) void db.apiCache.put({ key: cacheKey(path), data: payload.data, savedAt: Date.now() }).catch(() => undefined);
   return payload.data as T;
 }
 

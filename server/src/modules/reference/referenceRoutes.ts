@@ -13,6 +13,8 @@ import {
   ASR_GRAM_PANCHAYATS,
   ASR_HEALTHCARE_FACILITIES,
 } from './asrGeographyData.js';
+import { villageDirectory, villagesForPincode } from './villageDirectory.js';
+import { LGD_SNAPSHOT } from './asrLgdVillages.js';
 
 const router = Router();
 
@@ -31,6 +33,34 @@ const CreateVillageSchema = z.object({
   censusCode: z.string().min(1, 'Census code required'),
   populationEstimated: z.number().min(1).default(500),
 });
+
+// GET /api/v1/reference/village-directory[?mandalId=] — every LGD revenue village by mandal, with PIN codes.
+// Public geography only (no patient data), so registration works before sign-in.
+router.get(
+  '/village-directory',
+  validate({ query: z.object({ mandalId: z.string().max(60).optional() }) }),
+  (req: Request, res: Response): void => {
+    const mandalId = typeof req.query.mandalId === 'string' ? req.query.mandalId : undefined;
+    const mandals = villageDirectory().filter((m) => !mandalId || m.mandalId === mandalId);
+    res.envelope({
+      source: 'Local Government Directory (LGD) revenue villages + LGD village PIN codes',
+      snapshot: LGD_SNAPSHOT,
+      mandalCount: mandals.length,
+      villageCount: mandals.reduce((sum, m) => sum + m.villages.length, 0),
+      mandals,
+    }, 'Village directory retrieved');
+  }
+);
+
+// GET /api/v1/reference/pincode/:pincode — all villages that LGD lists under a PIN code, with their mandal.
+router.get(
+  '/pincode/:pincode',
+  validate({ params: z.object({ pincode: z.string().regex(/^[1-9]\d{5}$/, 'PIN code must be 6 digits') }) }),
+  (req: Request, res: Response): void => {
+    const villages = villagesForPincode(String(req.params.pincode));
+    res.envelope({ pincode: req.params.pincode, count: villages.length, villages, mandals: [...new Set(villages.map((v) => v.mandal))] }, villages.length ? 'Villages for PIN code retrieved' : 'No villages found for this PIN code');
+  }
+);
 
 // GET /api/v1/reference/villages
 // Field workers see their explicit assignment, or facility villages when unassigned.

@@ -12,7 +12,7 @@ import { createDeviceSession } from '../auth/deviceService.js';
 import { getRoleCapabilities } from '../auth/authorizationEngine.js';
 import { PatientOtpService } from '../auth/patientOtpService.js';
 import { SyncLedger } from './syncLedgerModel.js';
-import { ASR_MANDALS, ASR_VILLAGES_SEED } from '../reference/asrGeographyData.js';
+import { resolveMandal, villageDirectory } from '../reference/villageDirectory.js';
 import { logger } from '../../config/logger.js';
 
 /**
@@ -67,10 +67,11 @@ function sessionUser(user: any) {
 
 /* ---------- Public place list (mandals + villages; no personal data) ---------- */
 patientEasyAuthRouter.get('/places', (_req: Request, res: Response) => {
+  // Every LGD revenue village of each mandal (with its PIN code), plus the app's own seeded villages.
   res.envelope({
-    mandals: ASR_MANDALS.map((m) => ({
-      mandalId: m.mandalId, name: m.mandalName, nameTe: m.nameTe, nameHi: m.nameHi,
-      villages: ASR_VILLAGES_SEED.filter((v) => v.mandal === m.mandalName).map((v) => ({ name: v.villageName, nameTe: v.nameTe })),
+    mandals: villageDirectory().map((m) => ({
+      mandalId: m.mandalId, name: m.name, nameTe: m.nameTe, nameHi: m.nameHi, currentDistrict: m.currentDistrict,
+      villages: m.villages.map((v) => ({ name: v.name, nameTe: v.nameTe || '', pincode: v.pincode })),
     })),
   });
 });
@@ -122,7 +123,8 @@ patientEasyAuthRouter.post('/register', authRateLimiter, validate({ body: Regist
       res.status(409).envelopeError('ALREADY_REGISTERED', 'This mobile number is already registered. Please log in.', undefined, 409); return;
     }
 
-    const mandal = ASR_MANDALS.find((m) => m.mandalId === body.mandalId);
+    const found = resolveMandal(body.mandalId);
+    const mandal = found ? { mandalName: found.name, catchmentHospitalId: found.catchmentHospitalId } : undefined;
     if (!mandal) { res.status(400).envelopeError('INVALID_MANDAL', 'Please choose your mandal from the list.', undefined, 400); return; }
 
     let patientId = '';

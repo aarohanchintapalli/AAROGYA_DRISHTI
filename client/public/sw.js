@@ -8,7 +8,7 @@
  * 3. Never intercepts or caches mutating requests (POST/PUT/PATCH/DELETE) or sensitive patient/auth routes.
  */
 
-const CACHE_NAME = 'aarogya-drishti-v3-shell';
+const CACHE_NAME = 'aarogya-drishti-v4-shell';
 const REFERENCE_CACHE_NAME = 'aarogya-drishti-v2-reference';
 
 const APP_SHELL_ASSETS = [
@@ -106,4 +106,18 @@ self.addEventListener('fetch', (event) => {
       });
     })
   );
+});
+
+// Background Sync / Periodic Sync: when the connection returns the browser wakes this worker. The upload itself runs
+// in the app (it holds the session and the encryption logic), so every open window is asked to sync now; with no
+// window open the work stays queued on the device and is sent the next time the app opens.
+async function notifyClientsToSync() {
+  const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  windows.forEach((client) => client.postMessage({ type: 'aarogya-sync' }));
+}
+self.addEventListener('sync', (event) => {
+  if (event.tag === 'aarogya-sync') event.waitUntil(notifyClientsToSync());
+});
+self.addEventListener('periodicsync', (event) => {
+  if (event.tag === 'aarogya-sync') event.waitUntil(notifyClientsToSync());
 });

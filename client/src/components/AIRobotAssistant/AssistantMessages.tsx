@@ -30,6 +30,7 @@ interface AssistantMessagesProps {
   speakingMessageId?: string | null;
   isSpeakingPaused?: boolean;
   isThinking?: boolean;
+  labels?: { listen: string; stop: string; resume: string };
 }
 
 export const AssistantMessages: React.FC<AssistantMessagesProps> = ({
@@ -39,6 +40,7 @@ export const AssistantMessages: React.FC<AssistantMessagesProps> = ({
   onToggleSpeakMessage,
   speakingMessageId,
   isSpeakingPaused,
+  labels = { listen: 'Listen', stop: 'Stop', resume: 'Resume' },
   isThinking,
 }) => {
   const formatMarkdown = (text: string) => {
@@ -199,7 +201,7 @@ export const AssistantMessages: React.FC<AssistantMessagesProps> = ({
                       isSpeakingPaused ? (
                         <>
                           <span className="audio-icon">▶️</span>
-                          <span className="audio-txt">Resume</span>
+                          <span className="audio-txt">{labels.resume}</span>
                         </>
                       ) : (
                         <>
@@ -208,13 +210,13 @@ export const AssistantMessages: React.FC<AssistantMessagesProps> = ({
                             <span className="bar bar-2"></span>
                             <span className="bar bar-3"></span>
                           </span>
-                          <span className="audio-txt">Stop</span>
+                          <span className="audio-txt">{labels.stop}</span>
                         </>
                       )
                     ) : (
                       <>
                         <span className="audio-icon">🔊</span>
-                        <span className="audio-txt">Listen</span>
+                        <span className="audio-txt">{labels.listen}</span>
                       </>
                     )}
                   </button>

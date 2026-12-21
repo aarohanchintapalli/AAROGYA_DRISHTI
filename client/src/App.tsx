@@ -32,6 +32,7 @@ import { AadhaarMockManager } from './components/AadhaarMockManager';
 import { AuthPanel, AuthUser, AuthTokens } from './components/AuthPanel';
 import { clearStoredAuth, readStoredAuth, refreshStoredAuth, storeAuth, validateStoredSession } from './utils/session';
 import { AIRobotAssistant } from './components/AIRobotAssistant';
+import { db } from './db/aarogyaDb';
 import AarogyaDrishtiIntro from './components/AarogyaDrishtiIntro';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { PatientDashboard } from './pages/dashboards/PatientDashboard';
@@ -272,6 +273,8 @@ export const App: React.FC = () => {
           }).catch(() => undefined)
         : Promise.resolve();
       clearStoredAuth();
+      // Explicit logout: drop the offline copies of screens (patient lists etc.). Unsynced work stays queued.
+      void db.apiCache.clear().catch(() => undefined);
       setCurrentUser(null);
       setTokens(null);
       setIsNurseAssistantOpen(false);
