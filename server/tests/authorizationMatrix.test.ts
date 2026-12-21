@@ -70,14 +70,18 @@ describe('Central Authorization Engine: Full Matrix & CI Route Coverage', () => 
       describe(`${endpoint.method} ${endpoint.path} [Requires: ${endpoint.requiredCapability}]`, () => {
         for (const role of ALL_ROLES) {
           const isPatientVerification = endpoint.path === '/api/v1/patients/:id/verify';
-          const isAllowed = isPatientVerification
-            ? role === 'medical_officer' || role === 'anm' || role === 'asha'
+          // 'authenticated' routes only require a valid token; the handler applies its own
+          // role, ownership or facility checks, so no role is denied by the capability layer.
+          const isAllowed = endpoint.requiredCapability === 'authenticated'
+            ? true
+            : isPatientVerification
+            ? role === 'medical_officer' || role === 'anm' || role === 'asha' || role === 'asha_worker'
             : role === 'system_admin' ||
               (ROLE_CAPABILITY_MATRIX[role] &&
                 (ROLE_CAPABILITY_MATRIX[role].includes('*') ||
                   ROLE_CAPABILITY_MATRIX[role].includes(endpoint.requiredCapability)));
 
-          it(`Role "${role}": ${isAllowed ? 'ALLOWED (not 403)' : 'FORBIDDEN (403)'}`, async () => {
+          it(`Role "${role}": ${isAllowed ? 'ALLOWED (no capability denial)' : 'FORBIDDEN (403)'}`, async () => {
             const token = roleTokens[role];
 
             // Build realistic request path with dummy parameter replacements
@@ -108,8 +112,13 @@ describe('Central Authorization Engine: Full Matrix & CI Route Coverage', () => 
             const res = await reqBuilder.set('Authorization', `Bearer ${token}`);
 
             if (isAllowed) {
-              // Access granted: status should NOT be 403
-              expect(res.status).not.toBe(403);
+              // Access granted by the capability layer. The handler may still refuse these
+              // synthetic users (no facility, no patient record) with its own 403 codes such as
+              // CROSS_HOSPITAL_FORBIDDEN, but never with a capability denial.
+              const isCapabilityDenial =
+                res.status === 403 && Boolean(res.body.error?.details?.requiredCapability);
+              expect(isCapabilityDenial, `capability denial: ${JSON.stringify(res.body.error)}`).toBe(false);
+              expect(res.status).not.toBe(401);
             } else {
               // Access denied: status MUST be 403 Forbidden
               expect(res.status).toBe(403);

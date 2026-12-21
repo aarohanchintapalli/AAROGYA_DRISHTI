@@ -2,13 +2,14 @@ import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { requireAuth } from '../../middleware/authGuard.js';
 import { auditTag } from '../../middleware/auditTag.js';
-import { authorizeCapability } from '../auth/authorizationEngine.js';
+import { authorizeCapability, hasCapability } from '../auth/authorizationEngine.js';
 import { validate } from '../../middleware/validate.js';
 import { ReferralService } from './referralService.js';
 import { User } from '../auth/userModel.js';
 
 import { Referral } from './referralModel.js';
 import { Specialist } from '../specialist/specialistModel.js';
+import { isOutsideFacility } from '../auth/facilityScope.js';
 
 export const referralRouter = Router();
 
@@ -287,7 +288,7 @@ referralRouter.post(
       }
 
       // Cross-Hospital Check
-      if (caller.role !== 'system_admin' && caller.hospitalId && referral.destinationHospitalId !== caller.hospitalId) {
+      if (isOutsideFacility(caller, referral.destinationHospitalId)) {
         return res.status(403).envelopeError(
           'CROSS_HOSPITAL_FORBIDDEN',
           'Cannot assign doctor for another hospital referral',
@@ -349,7 +350,7 @@ referralRouter.post(
       }
 
       // Check Cross-Hospital Scope
-      if (caller.role !== 'system_admin' && caller.hospitalId && referral.destinationHospitalId !== caller.hospitalId) {
+      if (isOutsideFacility(caller, referral.destinationHospitalId)) {
         return res.status(403).envelopeError(
           'CROSS_HOSPITAL_FORBIDDEN',
           'Access denied to referral outside assigned hospital',
@@ -433,7 +434,7 @@ referralRouter.patch(
         return res.status(404).envelopeError('REFERRAL_NOT_FOUND', 'Referral not found', undefined, 404);
       }
 
-      if (caller.role !== 'system_admin' && caller.hospitalId && referral.destinationHospitalId !== caller.hospitalId) {
+      if (isOutsideFacility(caller, referral.destinationHospitalId)) {
         return res.status(403).envelopeError(
           'CROSS_HOSPITAL_FORBIDDEN',
           'Cross-hospital modification denied',
@@ -465,13 +466,28 @@ referralRouter.get(
     try {
       const patientId = req.params.patientId;
       const caller = req.user!;
+      const query: Record<string, unknown> = { patientId };
 
-      // Patient scoping
-      if (caller.role === 'patient' && caller.patientId && caller.patientId !== patientId) {
-        return res.status(403).envelopeError('ACCESS_DENIED', 'You can only view your own referrals', undefined, 403);
+      if (caller.role === 'patient') {
+        // Patients see only their own referrals; a session without a patient ID sees none.
+        if (!caller.patientId || caller.patientId !== patientId) {
+          return res.status(403).envelopeError('ACCESS_DENIED', 'You can only view your own referrals', undefined, 403);
+        }
+      } else {
+        if (!(await hasCapability(caller, 'referral:read'))) {
+          return res.status(403).envelopeError('FORBIDDEN', 'Access denied. Referral read permission is required.', undefined, 403);
+        }
+        if (caller.role !== 'system_admin') {
+          // Cross-Hospital Denial: staff see referrals to or from their own facility only.
+          const { hospitalId } = await resolveCaller(req);
+          if (!hospitalId) {
+            return res.status(403).envelopeError('FACILITY_REQUIRED', 'Your account is not linked to a health facility.', undefined, 403);
+          }
+          query.$or = [{ destinationHospitalId: hospitalId }, { sourceHospitalId: hospitalId }];
+        }
       }
 
-      const referrals = await Referral.find({ patientId }).sort({ createdAt: -1 }).lean();
+      const referrals = await Referral.find(query).sort({ createdAt: -1 }).lean();
       return res.envelope({ referrals, total: referrals.length });
     } catch (err: any) {
       return res

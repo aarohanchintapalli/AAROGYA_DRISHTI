@@ -14,6 +14,7 @@ import { PatientOtpService } from '../auth/patientOtpService.js';
 import { SyncLedger } from './syncLedgerModel.js';
 import { resolveMandal, villageDirectory } from '../reference/villageDirectory.js';
 import { logger } from '../../config/logger.js';
+import { getJwtSecret } from '../../config/security.js';
 
 /**
  * Simple patient registration & login for first-time and elderly users.
@@ -25,7 +26,7 @@ import { logger } from '../../config/logger.js';
  */
 export const patientEasyAuthRouter = Router();
 
-const jwtSecret = () => process.env.JWT_SECRET || 'aarogya-drishti-jwt-secret-phase20';
+const jwtSecret = () => getJwtSecret();
 const abhaDigits = (value: string) => value.replace(/\D/g, '');
 export const hashAbha = (digits: string) => crypto.createHmac('sha256', jwtSecret()).update(`abha:${digits}`).digest('hex');
 const maskAbha = (digits: string) => `XX-XXXX-XXXX-${digits.slice(-4)}`;

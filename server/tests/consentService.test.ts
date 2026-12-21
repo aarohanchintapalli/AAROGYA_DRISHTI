@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import { createApp } from '../src/app.js';
 import { User } from '../src/modules/auth/userModel.js';
+import { Patient } from '../src/modules/patient/patientModel.js';
 import { hashPassword } from '../src/modules/auth/tokenService.js';
 import { createTestReplicaSet } from './setupReplSet.js';
 
@@ -29,9 +30,25 @@ describe('Consent Service (DPDP Act Compliance)', () => {
       username: 'asha.consent',
       role: 'asha',
       fullName: 'ASHA Worker',
+      hospitalId: 'hosp_consent_phc',
       passwordHash: pwd,
       status: 'active',
       simulation: true,
+    });
+
+    // Field workers may only record consent for patients in their scope (Invariant 7),
+    // so the target patient is registered by this ASHA at her facility.
+    await Patient.create({
+      patientId,
+      fullName: 'Target Patient',
+      gender: 'female',
+      ageEstimated: 42,
+      villageId: 'VIL-CONSENT-01',
+      villageName: 'Demo Village',
+      mandal: 'Paderu',
+      originalAddressText: 'Near Old Mango Tree, Demo Village',
+      hospitalId: 'hosp_consent_phc',
+      registeredBy: 'usr_asha_consent',
     });
 
     // Patient
@@ -145,5 +162,15 @@ describe('Consent Service (DPDP Act Compliance)', () => {
 
     expect(verifyRes.status).toBe(200);
     expect(verifyRes.body.data.hasValidConsent).toBe(false);
+  });
+
+  it('denies an ASHA recording consent for a patient outside her scope', async () => {
+    const res = await request(app)
+      .post('/api/v1/consent')
+      .set('Authorization', `Bearer ${ashaToken}`)
+      .send({ patientId: 'PAT-PAD-OTHER', purpose: 'screening_ai_analysis', language: 'te' });
+
+    expect(res.status).toBe(403);
+    expect(res.body.error.code).toBe('PATIENT_SCOPE_DENIED');
   });
 });

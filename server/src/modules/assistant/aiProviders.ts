@@ -76,11 +76,11 @@ export function getGeminiModelChain(): string[] {
   return Array.from(new Set([getGeminiModelName(), ...fallbacks]));
 }
 
-class ProviderHttpError extends Error {
+export class ProviderHttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
-async function postJson(label: string, url: string, headers: Record<string, string>, body: unknown, deadline: number): Promise<any> {
+export async function postJson(label: string, url: string, headers: Record<string, string>, body: unknown, deadline: number): Promise<any> {
   const timeoutMs = Math.min(MAX_CALL_MS, deadline - Date.now());
   if (timeoutMs < MIN_CALL_MS) throw new Error(`No time left to call ${label}`);
   const controller = new AbortController();

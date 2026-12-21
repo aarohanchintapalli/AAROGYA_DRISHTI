@@ -10,6 +10,7 @@ import { AuditLog } from '../audit/auditModel.js';
 import { savePrivateFile } from '../storage/storageService.js';
 import { AuthenticatedUser } from '../../middleware/authGuard.js';
 import { logger } from '../../config/logger.js';
+import { isOutsideFacility } from '../auth/facilityScope.js';
 
 export interface UploadPhotoInput {
   buffer: Buffer;
@@ -25,7 +26,7 @@ export interface UploadPhotoInput {
 export class ScreeningService {
   private static assertCaseAuthorization(caseRecord: IScreeningCase, user: AuthenticatedUser): void {
     if (user.role === 'system_admin') return;
-    if (user.hospitalId && user.hospitalId !== caseRecord.hospitalId) {
+    if (isOutsideFacility(user, caseRecord.hospitalId)) {
       const error = new Error('Cross-hospital access denied.');
       (error as Error & { statusCode: number }).statusCode = 403;
       throw error;

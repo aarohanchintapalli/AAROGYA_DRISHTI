@@ -222,7 +222,7 @@ describe('Comprehensive QA: Recently Updated Features & Invariants Verification'
       expect(res.status).toBe(201);
       expect(res.body.success).toBe(true);
       expect(res.body.data.patient).toBeDefined();
-      expect(res.body.data.patient.patientId).toMatch(/^PAD-2026-/);
+      expect(res.body.data.patient.patientId).toMatch(/^AD-\d{4}-\d{6}$/);
       // Village ID was resolved internally to the known mapped village
       expect(res.body.data.patient.villageId).toBe('vil_vankachinta_01');
       expect(res.body.data.patient.villageName).toBe('Vankachinta');

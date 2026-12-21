@@ -13,6 +13,17 @@ import {
   DoctorRecommendation,
 } from './geminiService.js';
 import { logger } from '../../config/logger.js';
+import { z } from 'zod';
+import { validate } from '../../middleware/validate.js';
+import { createRateLimiter } from '../../middleware/rateLimiter.js';
+import {
+  isSpeechToTextAvailable,
+  MAX_SPEECH_BYTES,
+  SPEECH_AUDIO_TYPES,
+  SPEECH_LANGUAGES,
+  SpeechLanguage,
+  transcribeSpeech,
+} from './speechToText.js';
 
 export const assistantRouter = Router();
 
@@ -1489,6 +1500,83 @@ assistantRouter.post(
       res.envelope(result, 'Oral photo visual screening analysis completed');
     } catch (err) {
       next(err);
+    }
+  }
+);
+
+/* ---------------------------------------------------------------------------
+ * Voice: server speech-to-text with spoken-language identification
+ * ------------------------------------------------------------------------- */
+
+const speechUpload = multer({
+  storage: multer.memoryStorage(), // audio is never written to disk
+  limits: { fileSize: MAX_SPEECH_BYTES, files: 1 },
+});
+
+/** Each request costs a paid AI call and the route is open to guests, so it has its own tighter limit. */
+const transcribeLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 20 });
+
+const TranscribeBodySchema = z.object({
+  language: z.enum(SPEECH_LANGUAGES as [SpeechLanguage, ...SpeechLanguage[]]).optional(),
+});
+
+function receiveSpeech(req: Request, res: Response, next: NextFunction): void {
+  speechUpload.single('audio')(req, res, (err: unknown) => {
+    if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+      res.envelopeError('AUDIO_TOO_LARGE', 'The recording is too long. Please speak for less than 30 seconds.', { maxBytes: MAX_SPEECH_BYTES }, 413);
+      return;
+    }
+    if (err) {
+      next(err);
+      return;
+    }
+    next();
+  });
+}
+
+/**
+ * GET /api/v1/assistant/voice-capabilities
+ * Tells the client whether server speech-to-text (automatic language detection) is available.
+ */
+assistantRouter.get('/voice-capabilities', (_req: Request, res: Response) => {
+  res.envelope(
+    { transcription: isSpeechToTextAvailable(), languages: SPEECH_LANGUAGES, maxSeconds: 30, audioTypes: SPEECH_AUDIO_TYPES },
+    'Voice capabilities'
+  );
+});
+
+/**
+ * POST /api/v1/assistant/transcribe
+ * multipart/form-data: `audio` (a short recording, WAV preferred) and optional `language` (the app's current language, a hint only).
+ * Returns { text, language, provider }. The recording and transcript are processed in memory and never stored or logged.
+ */
+assistantRouter.post(
+  '/transcribe',
+  optionalAuth,
+  transcribeLimiter,
+  receiveSpeech,
+  validate({ body: TranscribeBodySchema }),
+  async (req: Request, res: Response): Promise<void> => {
+    const file = req.file;
+    if (!file?.buffer?.length) {
+      res.envelopeError('AUDIO_REQUIRED', 'Send a short voice recording in the "audio" field.', undefined, 400);
+      return;
+    }
+    const mimeType = file.mimetype.split(';')[0].trim().toLowerCase();
+    if (!SPEECH_AUDIO_TYPES.includes(mimeType)) {
+      res.envelopeError('UNSUPPORTED_AUDIO', 'This audio format is not supported. Send WAV, WebM, OGG, MP4, MP3, AAC or FLAC.', { mimeType }, 415);
+      return;
+    }
+    if (!isSpeechToTextAvailable()) {
+      res.envelopeError('STT_UNAVAILABLE', 'Automatic voice language detection is not configured on this server.', undefined, 503);
+      return;
+    }
+
+    try {
+      const result = await transcribeSpeech({ audio: file.buffer, mimeType, hint: req.body.language });
+      res.envelope(result, result.text ? 'Speech transcribed' : 'No speech was recognised');
+    } catch {
+      res.envelopeError('STT_FAILED', 'Your voice could not be recognised right now. Please try again or type your question.', undefined, 502);
     }
   }
 );

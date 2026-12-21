@@ -10,6 +10,7 @@ import { AuditLog } from '../src/modules/audit/auditModel.js';
 import { HealthWorkerAssignment } from '../src/modules/assignment/assignmentModel.js';
 import { hashPassword, signAccessToken } from '../src/modules/auth/tokenService.js';
 import { getRoleCapabilities } from '../src/modules/auth/authorizationEngine.js';
+import { Village } from '../src/modules/reference/villageModel.js';
 import { createTestReplicaSet } from './setupReplSet.js';
 
 describe('Phase 7: Village Groups (v0.2 “Village Group Management”) & Small-Count Suppression', () => {
@@ -89,6 +90,18 @@ describe('Phase 7: Village Groups (v0.2 “Village Group Management”) & Small-
       assignedBy: adminUserId,
       status: 'active',
       simulation: true,
+    });
+
+    // 4. The assigned village must exist in the facility's village directory: ASHA
+    //    registrations are resolved against it (worker patient scope, Invariant 7).
+    await Village.create({
+      villageId: testVillageId,
+      villageName: 'Araku Central',
+      mandal: testMandal,
+      panchayat: 'Araku',
+      tribalHabitation: 'Habitation A',
+      hospitalId: 'hosp_araku_chc',
+      censusCode: 'DEMO-ARAKU-01',
     });
 
   }, 60000);

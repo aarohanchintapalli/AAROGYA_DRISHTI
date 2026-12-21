@@ -4,6 +4,7 @@ import { verifyAccessToken } from '../modules/auth/tokenService.js';
 import { isDeviceSessionActive } from '../modules/auth/deviceService.js';
 import { getRoleCapabilities, hasCapability } from '../modules/auth/authorizationEngine.js';
 import { User } from '../modules/auth/userModel.js';
+import { simulationTokensAllowed } from '../config/security.js';
 
 export interface AuthenticatedUser {
   id: string;
@@ -37,8 +38,13 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
   const token = authHeader.substring(7);
 
   try {
-    // 1. Backward-compatible Phase 1 Simulation Tokens
+    // 1. Phase 1 simulation tokens: test suite only. Anywhere else they are rejected, because the
+    //    role is read from the token text and nothing is signed.
     if (token.startsWith('sim_user_')) {
+      if (!simulationTokensAllowed()) {
+        res.envelopeError('INVALID_TOKEN', 'Session token invalid or expired', undefined, 401);
+        return;
+      }
       let role: UserRole = 'asha';
       if (token.includes('system_admin')) {
         role = 'system_admin';
@@ -84,8 +90,14 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
     }
 
     const dbUser: any = await User.findOne({ userId: payload.sub })
-      .select('userId fullName username role hospitalId patientId')
+      .select('userId fullName username role hospitalId patientId status')
       .lean();
+
+    // A suspended or locked account loses access immediately, not when its token expires.
+    if (dbUser && dbUser.status && dbUser.status !== 'active') {
+      res.envelopeError('ACCOUNT_INACTIVE', 'This account is not active. Please contact your administrator.', undefined, 401);
+      return;
+    }
 
     req.user = {
       id: payload.sub,
@@ -119,6 +131,7 @@ export async function optionalAuth(req: Request, _res: Response, next: NextFunct
   const token = authHeader.substring(7);
   try {
     if (token.startsWith('sim_user_')) {
+      if (!simulationTokensAllowed()) return next();
       let role: UserRole = 'asha';
       if (token.includes('system_admin')) role = 'system_admin';
       else if (token.includes('medical_officer')) role = 'medical_officer';

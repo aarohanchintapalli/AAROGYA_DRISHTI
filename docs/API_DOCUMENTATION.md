@@ -110,6 +110,11 @@ The 252 deduplicated endpoints are structured across 24 core service modules:
   - **Auth:** Public (Rate limit: 15 req/min per IP)
   - **Body:** `{ username, password, deviceId }`
   - **Description:** Authenticates user via Argon2id; issues short-lived JWT (15m) and rotating refresh token (7d).
+- `POST /api/v1/auth/register`
+  - **Auth:** Public; requires a verified phone.
+  - **Body:** `{ username, password, fullName, role?, phone, phoneToken, hospitalId?, deviceId?, deviceName? }`. `phoneToken` comes from `POST /api/otp/verify` with `purpose: "REGISTER"`.
+  - **Errors:** `400 { message: "Verify your phone first" }` when `phoneToken` is missing, invalid or expired; `400 { message: "Phone not verified" }` when the token's phone differs from `phone` or its purpose is not `REGISTER`; `409 USERNAME_EXISTS`.
+  - **Note:** Patient self-registration does not use this route and never requires OTP (`/api/v1/auth/register-aadhaar-photo`, `/api/v1/patient/easy/register`).
 - `POST /api/v1/auth/register-aadhaar-photo`
   - **Auth:** Public; rate-limited.
   - **Body:** `{ consent: true, name, yearOfBirth, gender, address?, village, mandal, pincode?, mobile? }`.
@@ -385,6 +390,19 @@ The 252 deduplicated endpoints are structured across 24 core service modules:
   - **Function:** Evaluates mucosal lesion photos via the configured cloud AI providers (Gemini, then Grok, then Cloudflare; automatic offline fallback). Identifies observed condition (leukoplakia, erythroplakia, aphthous sore, caries) and directs the patient to the specific doctor specialty and nearest hospital facility.
   - **Guardrails:** Adheres to AGENTS.md Invariant 1 (Strict non-diagnosis wording scanner). Automated output is labeled `DEMO AI` preliminary screening; requires in-person clinician review.
 
+- `GET /api/v1/assistant/voice-capabilities` — Whether server speech-to-text (automatic spoken-language detection) is available.
+  - **Auth:** None.
+  - **Response:** `{ transcription: boolean, languages: ["en","te","hi","ta","kn","ml"], maxSeconds: 30, audioTypes: [...] }`. `transcription` is true when a Gemini key or a Cloudflare account ID + token is configured.
+
+- `POST /api/v1/assistant/transcribe` — Transcribes one spoken question and identifies its language, so Dr. Drishti can answer in the language the user spoke (Auto mode).
+  - **Auth:** Optional. **Rate limit:** 20 requests per minute per IP.
+  - **Upload Format:** `multipart/form-data` with `audio` (one utterance, max 3 MB; the client sends 16 kHz mono WAV and stops at 30 s) and optional `language` (`en|te|hi|ta|kn|ml`, the app's current language, used only when the audio is ambiguous).
+  - **Accepted audio:** `audio/wav`, `audio/x-wav`, `audio/wave`, `audio/webm`, `audio/ogg`, `audio/mp4`, `audio/mpeg`, `audio/aac`, `audio/flac`.
+  - **Providers:** Gemini (audio input, native-script transcript), then Cloudflare Workers AI Whisper (`CLOUDFLARE_STT_MODEL`, default `@cf/openai/whisper-large-v3-turbo`, no language forced). The written script decides the language first (Telugu script means `te`), then the provider's label.
+  - **Response:** `{ text, language, provider: "gemini" | "cloudflare" }`; `text` is empty when no speech was recognised.
+  - **Errors:** `400 AUDIO_REQUIRED`, `400 VALIDATION_ERROR` (unknown `language`), `413 AUDIO_TOO_LARGE`, `415 UNSUPPORTED_AUDIO`, `503 STT_UNAVAILABLE` (no provider configured; the client then uses the browser recogniser), `502 STT_FAILED`, `429 TOO_MANY_REQUESTS`.
+  - **Privacy:** Audio and transcripts are processed in memory only; they are never written to disk or the database and never logged.
+
 ---
 
 ## 25. AI Engine: Multi-Disease Oral Health Screening (Modules A, B, C & Combined Report)
@@ -495,7 +513,7 @@ The AI Engine provides comprehensive community-level screening combining mucosal
 
 ### 26.4 Screening Report PDF Management
 - **`GET /api/v1/screening/cases/:id/report/pdf`**
-  - **Auth:** Required (`screening:read`)
+  - **Auth:** Required. Patients: own case, after clinician release (`403 RESULT_NOT_RELEASED` before). Staff: `screening:read` plus the same scope as `GET /screening/cases/:id`: the case's facility (403 cross-hospital), and for medical officers only cases assigned to them. `system_admin` unrestricted.
   - **Params:** `id: string` (caseId)
   - **Headers Sent:** `Content-Type: application/pdf`, `Content-Disposition: attachment; filename="aarogya-screening-report-<caseId>.pdf"`
   - **Description:** Streams tamper-evident PDF-1.4 report including masked demographics, questionnaire summary, image quality, preliminary risk category, clinician assessment notes, and simulation disclaimer. Gated for patients until formal clinician release.

@@ -11,6 +11,7 @@ import { Patient } from '../patient/patientModel.js';
 import { Referral } from '../referral/referralModel.js';
 import { ScreeningCase } from '../screening/screeningCaseModel.js';
 import { Specialist } from '../specialist/specialistModel.js';
+import { isOutsideFacility } from '../auth/facilityScope.js';
 
 const router = Router();
 
@@ -300,7 +301,7 @@ router.post(
       }
 
       // Cross-Hospital check
-      if (req.user!.role !== 'system_admin' && req.user!.hospitalId && req.user!.hospitalId !== hospitalId) {
+      if (isOutsideFacility(req.user!, hospitalId)) {
         res.envelopeError('CROSS_HOSPITAL_FORBIDDEN', 'Access denied to manage doctors of another hospital', undefined, 403);
         return;
       }

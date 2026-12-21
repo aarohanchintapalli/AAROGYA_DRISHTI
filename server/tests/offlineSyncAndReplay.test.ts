@@ -143,7 +143,7 @@ describe('Phase 4: Offline Encrypted Queue, Idempotent Batch Sync & Cryptographi
     expect(res.body.data.processedCount).toBe(2);
     expect(res.body.data.results[0].status).toBe('created');
     expect(res.body.data.results[0].idempotentReplay).toBe(false);
-    expect(res.body.data.results[0].patientId).toMatch(/^PAD-\d{4}-[A-F0-9]{6}$/);
+    expect(res.body.data.results[0].patientId).toMatch(/^AD-\d{4}-\d{6}$/);
 
     const patientAId = res.body.data.results[0].patientId;
 

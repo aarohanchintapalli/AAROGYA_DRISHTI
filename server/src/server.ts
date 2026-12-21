@@ -8,6 +8,8 @@ import { initAgenda, stopAgenda } from './config/agenda.js';
 import { logger } from './config/logger.js';
 import { ensureStorageDirectory } from './modules/storage/storageService.js';
 import { runMasterSeed } from './modules/seed/masterSeed.js';
+import { ensureBootstrapAdmin } from './modules/auth/bootstrapAdmin.js';
+import { assertSecurityConfig } from './config/security.js';
 import { backfillDoctorCodes } from './modules/doctorAdmin/doctorCodeService.js';
 import { migrateAppointmentSlotIndex } from './modules/appointment/appointmentIndexMigration.js';
 import { startConsultationScheduler, stopConsultationScheduler } from './modules/consultation/consultationScheduler.js';
@@ -17,9 +19,12 @@ const PORT = process.env.PORT || 5000;
 
 async function bootstrap() {
   try {
+    // Refuse to start in production without a real JWT secret (no public fallback).
+    assertSecurityConfig();
     await ensureStorageDirectory();
     const conn = await connectDatabase();
     await runMasterSeed();
+    await ensureBootstrapAdmin();
     await migrateAppointmentSlotIndex();
     await backfillDoctorCodes().catch((err) => logger.warn({ err: (err as Error).message }, 'Doctor ID backfill skipped'));
     await initAgenda({ mongoConnection: conn });

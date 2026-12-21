@@ -153,7 +153,7 @@ describe('Phase 4: Patients, Duplicate Review & Idempotent Sync Foundation', () 
 
     expect(res.status).toBe(201);
     expect(res.body.success).toBe(true);
-    expect(res.body.data.patient.patientId).toMatch(/^PAD-\d{4}-[A-F0-9]{6}$/);
+    expect(res.body.data.patient.patientId).toMatch(/^AD-\d{4}-\d{6}$/);
     expect(res.body.data.patient.fullName).toBe('Korra Somulu');
     expect(res.body.data.patient.originalAddressText).toBe(rawAddress);
     expect(res.body.data.patient.isDuplicateCandidate).toBe(false);
@@ -370,7 +370,7 @@ describe('Phase 4: Patients, Duplicate Review & Idempotent Sync Foundation', () 
 
     expect(res.status).toBe(201);
     expect(res.body.success).toBe(true);
-    expect(res.body.data.patient.patientId).toMatch(/^PAD-\d{4}-[A-F0-9]{6}$/);
+    expect(res.body.data.patient.patientId).toMatch(/^AD-\d{4}-\d{6}$/);
     expect(res.body.data.patient.fullName).toBe('Korra Sanyasi Rao');
     // Village ID was resolved internally to vil_vankachinta_01 without manual entry
     expect(res.body.data.patient.villageId).toBe('vil_vankachinta_01');
