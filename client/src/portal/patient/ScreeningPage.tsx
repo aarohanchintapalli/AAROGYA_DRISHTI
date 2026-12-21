@@ -9,9 +9,17 @@ export interface ModelCard {
   modelVersion?: string; datasetDescription?: string; sampleSize?: number; evaluatedAt?: string;
   accuracy?: number; sensitivity?: number; specificity?: number; notes?: string;
 }
+export type LesionGroup = 'typical' | 'irritation' | 'patch_to_monitor' | 'high_concern';
 export interface TrainedModels {
-  lesion: { group: 'typical' | 'irritation' | 'patch_to_monitor' | 'high_concern'; confidence: number | null } | null;
-  dental: Array<{ finding: 'caries' | 'gingivitis'; flagged: boolean }>;
+  lesion: {
+    group: LesionGroup; confidence: number | null;
+    referralNeeded?: boolean; breakdown?: Array<{ group: LesionGroup; probability: number }>; modelVersion?: string | null;
+  } | null;
+  dental: Array<{ finding: 'caries' | 'gingivitis'; flagged: boolean; probability?: number | null; threshold?: number | null }>;
+  dentalModelVersion?: string | null;
+}
+export interface CloudAnalysis {
+  riskLevel: 'low' | 'moderate' | 'high'; confidence: number | null; provider: string; model: string | null;
 }
 export interface ScreeningSummary {
   screeningId: string; createdAt: string; reanalysisOf: string | null; imageRef: string | null;
@@ -19,6 +27,7 @@ export interface ScreeningSummary {
   riskLevel: 'low' | 'moderate' | 'high'; summary: string | null; observedCondition: string | null;
   findingType: string | null; findingTypeLabel: string | null; anatomicalSite: string | null;
   trainedModels: TrainedModels;
+  cloudAnalysis?: CloudAnalysis | null;
   visualFindings: string[]; imageObservation: string | null;
   possibleConditions: string[]; possibleCauses: string[]; reasons: string[]; warningSigns: string[];
   thingsToAvoid: string[]; whatToTellDoctor: string[]; whenToSeekReview: string[];
@@ -65,6 +74,110 @@ export const PrivatePhoto: React.FC<{ fileId: string; alt: string }> = ({ fileId
     return () => { alive = false; if (url) URL.revokeObjectURL(url); };
   }, [fileId]);
   return src ? <img className="adp-result-photo" src={src} alt={alt} /> : null;
+};
+
+/* ---------- Trained models vs Gemini, side by side (patient and doctor panels) ---------- */
+type ComparableScreening = Pick<ScreeningSummary, 'trainedModels' | 'findingTypeLabel' | 'anatomicalSite' | 'visualFindings' | 'observedCondition'> & { cloudAnalysis?: CloudAnalysis | null };
+
+const PROVIDER_NAME: Record<string, string> = { gemini: 'Gemini', grok: 'Grok', cloudflare: 'Cloudflare' };
+
+const Bar: React.FC<{ value: number; tone?: 'green' | 'amber' | 'red' | 'blue'; marker?: number | null }> = ({ value, tone = 'blue', marker }) => (
+  <span className={`adp-bar adp-bar-${tone}`} aria-hidden="true">
+    <span style={{ width: `${Math.round(Math.max(0, Math.min(1, value)) * 100)}%` }} />
+    {typeof marker === 'number' && <i style={{ left: `${Math.round(Math.max(0, Math.min(1, marker)) * 100)}%` }} />}
+  </span>
+);
+const GROUP_TONE: Record<LesionGroup, 'green' | 'amber' | 'red' | 'blue'> = { typical: 'green', irritation: 'blue', patch_to_monitor: 'amber', high_concern: 'red' };
+
+export const ModelComparison: React.FC<{ t: Translate; screening: ComparableScreening; compact?: boolean }> = ({ t, screening, compact }) => {
+  const trained = screening.trainedModels;
+  const lesion = trained?.lesion || null;
+  const dental = trained?.dental || [];
+  const cloud = screening.cloudAnalysis || null;
+  const findings = (screening.visualFindings || []).slice(0, compact ? 3 : 6);
+  const providerName = cloud ? (PROVIDER_NAME[cloud.provider] || cloud.provider) : 'Gemini';
+  const referral = lesion ? (lesion.referralNeeded ?? (lesion.group === 'patch_to_monitor' || lesion.group === 'high_concern')) : null;
+  const versions = [lesion?.modelVersion, trained?.dentalModelVersion].filter(Boolean).join(' · ');
+  return (
+    <section className={`adp-compare${compact ? ' adp-compare-compact' : ''}`} aria-label={t('result.compareTitle')}>
+      <div className="adp-compare-col" data-source="trained">
+        <header>
+          <Icon.scan size={18} />
+          <div><strong>{t('result.compareTrained')}</strong><small>{t('result.compareTrainedSub')}</small></div>
+        </header>
+        {lesion || dental.length ? (
+          <>
+            {referral !== null && (
+              <div className={`adp-verdict adp-verdict-${referral ? (lesion?.group === 'high_concern' ? 'red' : 'amber') : 'green'}`}>
+                <small>{t('result.referralQ')}</small>
+                <strong>{referral ? t('result.referralYes') : t('result.referralNo')}</strong>
+              </div>
+            )}
+            {lesion && (
+              <div className="adp-stack">
+                <small className="adp-stack-label">{t('result.trainedLining')}</small>
+                <strong>{t(`result.group_${lesion.group}`)}</strong>
+                {lesion.confidence !== null && <span className="adp-bar-row"><Bar value={lesion.confidence} tone={GROUP_TONE[lesion.group]} /><b>{pct(lesion.confidence)}</b></span>}
+              </div>
+            )}
+            {!compact && lesion?.breakdown && lesion.breakdown.length > 1 && (
+              <div className="adp-stack">
+                <small className="adp-stack-label">{t('result.allScores')}</small>
+                {lesion.breakdown.map((item) => (
+                  <div key={item.group} className="adp-score">
+                    <span>{t(`result.group_${item.group}`)}</span>
+                    <span className="adp-bar-row"><Bar value={item.probability} tone={GROUP_TONE[item.group]} /><b>{pct(item.probability)}</b></span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {dental.length > 0 && (
+              <div className="adp-stack">
+                <small className="adp-stack-label">{t('result.dentalTitle')}</small>
+                {dental.map((item) => (
+                  <div key={item.finding} className="adp-score">
+                    <span>{t(`result.dental_${item.finding}`)} <StatusPill tone={item.flagged ? 'amber' : 'green'}>{t(item.flagged ? 'result.dentalFlagged' : 'result.dentalNotFlagged')}</StatusPill></span>
+                    {!compact && typeof item.probability === 'number' && <span className="adp-bar-row"><Bar value={item.probability} tone={item.flagged ? 'amber' : 'green'} marker={item.threshold} /><b>{pct(item.probability)}</b></span>}
+                  </div>
+                ))}
+              </div>
+            )}
+            {!compact && versions && <small className="adp-muted">{t('result.modelVersion')}: {versions}</small>}
+          </>
+        ) : <p className="adp-muted">{t('result.compareTrainedNone')}</p>}
+      </div>
+      <div className="adp-compare-col" data-source="cloud">
+        <header>
+          <Icon.stethoscope size={18} />
+          <div><strong>{t('result.compareCloud', { p: providerName })}</strong><small>{cloud?.model || t('result.compareCloudSub')}</small></div>
+        </header>
+        {cloud ? (
+          <>
+            <div className={`adp-verdict adp-verdict-${RISK_TONE[cloud.riskLevel]}`}>
+              <small>{t('result.severity')}</small>
+              <strong>{t(`result.${cloud.riskLevel}`)}</strong>
+            </div>
+            {cloud.confidence !== null && (
+              <div className="adp-stack">
+                <small className="adp-stack-label">{t('result.confidence')}</small>
+                <span className="adp-bar-row"><Bar value={cloud.confidence} /><b>{pct(cloud.confidence)}</b></span>
+              </div>
+            )}
+            {screening.findingTypeLabel && <div className="adp-stack"><small className="adp-stack-label">{t('result.findingType')}</small><strong>{screening.findingTypeLabel}</strong></div>}
+            {screening.anatomicalSite && <div className="adp-stack"><small className="adp-stack-label">{t('result.site')}</small><strong>{screening.anatomicalSite}</strong></div>}
+            {findings.length > 0 ? <div className="adp-stack"><small className="adp-stack-label">{t('result.whatSeen')}</small><Bullets items={findings} /></div>
+              : screening.observedCondition ? <p>{screening.observedCondition}</p> : null}
+          </>
+        ) : (
+          <div className="adp-compare-empty">
+            <Icon.alert size={22} />
+            <p>{t('result.compareCloudNone')}</p>
+          </div>
+        )}
+      </div>
+      {!compact && <p className="adp-muted adp-compare-note">{t('result.compareNote')}</p>}
+    </section>
+  );
 };
 
 /* ---------- Result view ---------- */
@@ -143,29 +256,14 @@ export const ScreeningResultView: React.FC<{ t: Translate; lang: LanguageCode; s
 
       {summary.imageQuality && !summary.imageQuality.ok && <Notice tone="warn">{t('result.imageQuality')}{summary.imageQuality.reason ? `: ${summary.imageQuality.reason}` : ''}</Notice>}
 
+      {/* Trained models and Gemini, side by side */}
+      <Card title={t('result.compareTitle')} icon="scan">
+        <ModelComparison t={t} screening={summary} />
+        {summary.imageObservation && <p className="adp-muted" style={{ marginTop: 10 }}>{summary.imageObservation}</p>}
+      </Card>
+
       {/* Details */}
       <div className="adp-result-grid">
-        {detailed && (
-          <Section icon="scan" title={t('result.whatSeen')}>
-            <dl className="adp-kv" style={{ marginBottom: 12 }}>
-              {summary.findingTypeLabel && <><dt>{t('result.findingType')}</dt><dd>{summary.findingTypeLabel}</dd></>}
-              {summary.anatomicalSite && <><dt>{t('result.site')}</dt><dd>{summary.anatomicalSite}</dd></>}
-            </dl>
-            {summary.visualFindings.length > 0 ? <Bullets items={summary.visualFindings} /> : summary.observedCondition ? <p>{summary.observedCondition}</p> : null}
-            {summary.imageObservation && <p className="adp-muted" style={{ marginTop: 10 }}>{summary.imageObservation}</p>}
-          </Section>
-        )}
-
-        {(summary.trainedModels.lesion || summary.trainedModels.dental.length > 0) && (
-          <Section icon="scan" title={t('result.trainedTitle')}>
-            <dl className="adp-kv">
-              {summary.trainedModels.lesion && <><dt>{t('result.trainedLining')}</dt><dd>{t(`result.group_${summary.trainedModels.lesion.group}`)} ({pct(summary.trainedModels.lesion.confidence)})</dd></>}
-              {summary.trainedModels.dental.map((item) => <React.Fragment key={item.finding}><dt>{t(`result.dental_${item.finding}`)}</dt><dd>{t(item.flagged ? 'result.dentalFlagged' : 'result.dentalNotFlagged')}</dd></React.Fragment>)}
-            </dl>
-            <p className="adp-muted" style={{ marginTop: 10 }}>{t('result.trainedNote')}</p>
-          </Section>
-        )}
-
         {summary.possibleConditions.length > 0 && (
           <Section icon="stethoscope" title={t('result.possibleConditions')}>
             <div className="adp-chips">{summary.possibleConditions.map((item) => <span key={item} className="adp-chip">{item}</span>)}</div>

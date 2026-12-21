@@ -119,7 +119,7 @@ describe('Trained models alongside cloud AI', () => {
 
     const summary = buildPatientScreeningSummary({ screeningId: 'S', label: analysis.label, confidence: analysis.confidence, geminiAnalysis: analysis.geminiAnalysis, ...toScreeningModules(analysis, 'file_1') });
     expect(summary.riskLevel).toBe('high');
-    expect(summary.trainedModels).toEqual({ lesion: { group: 'high_concern', confidence: 0.91 }, dental: [{ finding: 'caries', flagged: true }, { finding: 'gingivitis', flagged: false }] });
+    expect(summary.trainedModels).toMatchObject({ lesion: { group: 'high_concern', confidence: 0.91 }, dental: [{ finding: 'caries', flagged: true }, { finding: 'gingivitis', flagged: false }] });
     expect(JSON.stringify(summary)).not.toMatch(/malignant|opmd/i);
   });
 

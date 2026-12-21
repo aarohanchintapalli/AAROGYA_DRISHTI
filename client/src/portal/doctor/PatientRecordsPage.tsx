@@ -2,12 +2,13 @@ import React, { useEffect, useState } from 'react';
 import { LanguageCode } from '../../i18n';
 import { appointmentTone, Card, Empty, Notice, PageHeader, Skeleton, StatusPill } from '../PortalShell';
 import { Icon } from '../icons';
-import type { TrainedModels } from '../patient/ScreeningPage';
+import { ModelComparison } from '../patient/ScreeningPage';
+import type { CloudAnalysis, TrainedModels } from '../patient/ScreeningPage';
 import { accessToken, api, fmtDate, fmtDateTime, fmtDuration, followUpLabel, SessionInfo, Translate } from '../lib';
 
 interface RecordScreening {
   screeningId: string; createdAt: string; riskLevel: 'low' | 'moderate' | 'high'; analysisSource: string; imageRef: string | null;
-  trainedModels: TrainedModels;
+  trainedModels: TrainedModels; cloudAnalysis?: CloudAnalysis | null; observedCondition: string | null;
   summary: string | null; findingTypeLabel: string | null; anatomicalSite: string | null; visualFindings: string[]; possibleConditions: string[];
   confidence: number | null; performedBy: string | null; clinicianReview: { status: string };
 }
@@ -102,9 +103,7 @@ export const PatientRecordsPage: React.FC<{ t: Translate; lang: LanguageCode; cu
                       {s.imageRef ? <RecordImage patientId={p.patientId} fileId={s.imageRef} alt={s.screeningId} /> : <div className="adp-record-img adp-record-img-empty"><Icon.scan size={22} /></div>}
                       <div style={{ minWidth: 0, flex: 1 }}>
                         <div className="adp-appt-title"><strong>{fmtDateTime(s.createdAt, lang)}</strong><StatusPill tone={RISK_TONE[s.riskLevel]}>{t(`result.${s.riskLevel}`)}</StatusPill><span className="adp-tag-demo">{t('common.demoAi')}</span></div>
-                        {s.findingTypeLabel && <p style={{ fontWeight: 600 }}>{s.findingTypeLabel}{s.anatomicalSite ? ` · ${s.anatomicalSite}` : ''}</p>}
-                        {s.trainedModels.lesion && <p>{t('result.trainedLining')}: <strong>{t(`result.group_${s.trainedModels.lesion.group}`)}</strong>{s.trainedModels.lesion.confidence !== null ? ` (${Math.round(s.trainedModels.lesion.confidence * 100)}%)` : ''}</p>}
-                        {s.trainedModels.dental.some((d) => d.flagged) && <p>{s.trainedModels.dental.filter((d) => d.flagged).map((d) => `${t(`result.dental_${d.finding}`)}: ${t('result.dentalFlagged')}`).join(' · ')}</p>}
+                        <ModelComparison t={t} screening={s} compact />
                         {s.summary && <p className="adp-muted">{s.summary}</p>}
                         {s.possibleConditions.length > 0 && <div className="adp-chips" style={{ marginTop: 6 }}>{s.possibleConditions.map((c) => <span key={c} className="adp-chip">{c}</span>)}</div>}
                         <small className="adp-muted">{s.performedBy ? t('records.performedBy', { name: s.performedBy }) : ''}{s.confidence !== null ? ` · ${Math.round(s.confidence * 100)}%` : ''} · {s.clinicianReview.status === 'PENDING' ? t('result.reviewPending') : t('result.reviewDone')}</small>

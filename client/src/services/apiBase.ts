@@ -2,10 +2,10 @@ const configuredApiBase = import.meta.env.VITE_API_BASE_URL?.trim();
 
 export const API_BASE_URL = (
   configuredApiBase ||
-  (import.meta.env.PROD ? 'https://aarogya-drishti-l6fr.onrender.com' : '')
+  (import.meta.env.PROD ? 'http://localhost:5000' : '')
 ).replace(/\/$/, '');
 
-/** Route existing relative API calls to the deployed backend in production. */
+/** Route relative API calls to the local backend in a production build (dev uses the Vite proxy). */
 export function installApiBaseUrl(): void {
   if (!API_BASE_URL) return;
 

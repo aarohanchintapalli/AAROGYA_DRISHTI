@@ -348,6 +348,39 @@
 .adp-kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: .9rem; }
 .adp-kv dt { color: var(--adp-text-3); font-weight: 600; }
 .adp-kv dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+/* Trained models vs Gemini, side by side */
+.adp-compare { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 760px) { .adp-compare { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.adp-compare-compact { gap: 10px; margin: 8px 0; }
+@media (min-width: 560px) { .adp-compare-compact { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.adp-compare-col { padding: 16px; border-radius: 14px; border: 1px solid var(--adp-border); background: var(--adp-surface-2); min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.adp-compare-compact .adp-compare-col { padding: 12px; gap: 10px; font-size: .88rem; }
+.adp-compare-col[data-source="trained"] { border-top: 4px solid var(--adp-primary); }
+.adp-compare-col[data-source="cloud"] { border-top: 4px solid #6366f1; }
+.adp-compare-col header { display: flex; gap: 10px; align-items: flex-start; }
+.adp-compare-col header strong { display: block; font-size: 1rem; }
+.adp-compare-col header small { display: block; color: var(--adp-text-3); font-size: .78rem; overflow-wrap: anywhere; }
+.adp-compare-note { grid-column: 1 / -1; margin: 0; }
+.adp-compare-empty { flex: 1; display: grid; place-items: center; text-align: center; gap: 8px; padding: 18px 8px; color: var(--adp-text-3); border: 1px dashed var(--adp-border); border-radius: 12px; }
+.adp-verdict { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-radius: 12px; border: 1px solid transparent; }
+.adp-verdict small { font-weight: 600; color: var(--adp-text-2); }
+.adp-verdict strong { font-size: 1.05rem; }
+.adp-verdict-green { background: rgba(31, 138, 76, .10); border-color: rgba(31, 138, 76, .35); color: #1f8a4c; }
+.adp-verdict-amber { background: rgba(245, 158, 11, .12); border-color: rgba(245, 158, 11, .45); color: #b45309; }
+.adp-verdict-red { background: rgba(229, 72, 77, .10); border-color: rgba(229, 72, 77, .45); color: #c62f35; }
+.adp-stack { display: grid; gap: 6px; min-width: 0; }
+.adp-stack-label { color: var(--adp-text-3); font-weight: 700; font-size: .74rem; text-transform: uppercase; letter-spacing: .04em; }
+.adp-stack > strong { overflow-wrap: break-word; }
+.adp-score { display: grid; gap: 4px; font-size: .9rem; }
+.adp-score > span:first-child { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
+.adp-bar-row { display: flex; align-items: center; gap: 10px; }
+.adp-bar-row b { min-width: 42px; text-align: right; font-size: .85rem; }
+.adp-bar { position: relative; flex: 1; height: 8px; border-radius: 999px; background: var(--adp-border); overflow: visible; }
+.adp-bar > span { display: block; height: 100%; border-radius: 999px; background: #6366f1; }
+.adp-bar > i { position: absolute; top: -3px; width: 2px; height: 14px; background: var(--adp-text-2); }
+.adp-bar-green > span { background: var(--adp-primary); }
+.adp-bar-amber > span { background: #f59e0b; }
+.adp-bar-red > span { background: #e5484d; }
 
 .adp-gauge { display: flex; align-items: center; gap: 16px; }
 .adp-gauge svg { flex: none; }

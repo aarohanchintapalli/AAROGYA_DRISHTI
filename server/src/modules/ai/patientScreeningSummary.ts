@@ -57,11 +57,26 @@ export function describeTrainedModels(screening: any) {
   const lesion = LESION_GROUP[String(screening?.moduleA?.label || '')];
   const confidence = screening?.moduleA?.confidence;
   const findings: any[] = Array.isArray(screening?.moduleB?.findings) ? screening.moduleB.findings : [];
+  const fraction = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : null);
+  const probabilities = screening?.moduleA?.probabilities && typeof screening.moduleA.probabilities === 'object' ? screening.moduleA.probabilities : {};
+  // Every class score, under its patient-safe group code, highest first.
+  const breakdown = Object.entries(LESION_GROUP)
+    .map(([label, info]) => ({ group: info.group, probability: fraction(probabilities[label]) }))
+    .filter((item): item is { group: typeof item.group; probability: number } => item.probability !== null)
+    .sort((a, b) => b.probability - a.probability);
   return {
-    lesion: lesion ? { group: lesion.group, confidence: typeof confidence === 'number' ? confidence : null } : null,
+    lesion: lesion ? {
+      group: lesion.group,
+      confidence: typeof confidence === 'number' ? confidence : null,
+      // The trained model's own yes/no: should a specialist examine this area?
+      referralNeeded: lesion.minRisk !== 'low',
+      breakdown,
+      modelVersion: typeof screening?.moduleA?.modelVersion === 'string' ? screening.moduleA.modelVersion : null,
+    } : null,
     dental: findings
       .filter((item) => item?.label === 'caries' || item?.label === 'gingivitis')
-      .map((item) => ({ finding: item.label as 'caries' | 'gingivitis', flagged: Boolean(item.flagged) })),
+      .map((item) => ({ finding: item.label as 'caries' | 'gingivitis', flagged: Boolean(item.flagged), probability: fraction(item.probability), threshold: fraction(item.threshold) })),
+    dentalModelVersion: typeof screening?.moduleB?.modelVersion === 'string' ? screening.moduleB.modelVersion : null,
   };
 }
 
@@ -81,6 +96,24 @@ function baseRiskLevel(screening: any): ScreeningRiskLevel {
   if (badge === 'RED' || screening?.referToSpecialist) return 'high';
   if (badge === 'AMBER') return 'moderate';
   return 'low';
+}
+
+/**
+ * The cloud vision AI's own view (Gemini, Grok or Cloudflare), kept apart from the trained models so both
+ * can be shown side by side. Its risk level is the cloud AI's alone, before the higher-of-both rule.
+ */
+export function describeCloudAnalysis(screening: any) {
+  const g = screening?.geminiAnalysis;
+  if (!g || typeof g !== 'object' || !g.riskTier) return null;
+  const tier = String(g.riskTier).toLowerCase();
+  const riskLevel: ScreeningRiskLevel = tier.includes('high') ? 'high' : tier.includes('moderate') ? 'moderate' : 'low';
+  const confidence = typeof g.confidenceScore === 'number' && Number.isFinite(g.confidenceScore) ? Math.max(0, Math.min(1, g.confidenceScore)) : null;
+  return {
+    riskLevel,
+    confidence,
+    provider: typeof g.analyzedByProvider === 'string' ? g.analyzedByProvider : 'gemini',
+    model: typeof g.analyzedByModel === 'string' ? g.analyzedByModel : null,
+  };
 }
 
 export function buildPatientScreeningSummary(screening: any) {
@@ -106,6 +139,7 @@ export function buildPatientScreeningSummary(screening: any) {
     lowConfidence: confidence !== null && confidence < 0.6,
     riskLevel,
     trainedModels: describeTrainedModels(screening),
+    cloudAnalysis: describeCloudAnalysis(screening),
     summary: safeText(g.patientExplanation) || safeText(g.answerText),
     observedCondition: safeText(g.observedCondition, 400),
     findingType: category,

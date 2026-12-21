@@ -69,3 +69,28 @@ describe('AI model card never fabricates accuracy', () => {
     expect(getModelCard().validated).toBe(false);
   });
 });
+
+describe('Trained models and cloud AI shown side by side', () => {
+  it('keeps the cloud AI view separate from the trained models and the combined level', () => {
+    const summary = buildPatientScreeningSummary({
+      screeningId: 'SCR-SBS',
+      createdAt: new Date(),
+      confidence: 0.7,
+      moduleA: { label: 'opmd', confidence: 0.91 },
+      moduleB: { findings: [{ label: 'caries', probability: 0.8, threshold: 0.5, flagged: true }] },
+      geminiAnalysis: { riskTier: 'low_risk_support', confidenceScore: 0.7, analyzedByProvider: 'gemini', analyzedByModel: 'gemini-flash-lite-latest' },
+    });
+    expect(summary.cloudAnalysis).toEqual({ riskLevel: 'low', confidence: 0.7, provider: 'gemini', model: 'gemini-flash-lite-latest' });
+    expect(summary.trainedModels.lesion).toMatchObject({ group: 'patch_to_monitor', confidence: 0.91 });
+    expect(summary.trainedModels.dental).toEqual([{ finding: 'caries', flagged: true, probability: 0.8, threshold: 0.5 }]);
+    expect(summary.trainedModels.lesion?.referralNeeded).toBe(true);
+    // The combined level is the higher of the two, so the trained model's concern is not hidden.
+    expect(summary.riskLevel).toBe('moderate');
+  });
+
+  it('returns no cloud view when only the trained models ran', () => {
+    const summary = buildPatientScreeningSummary({ screeningId: 'SCR-T', createdAt: new Date(), label: 'normal', confidence: 0.9, moduleA: { label: 'normal', confidence: 0.9 } });
+    expect(summary.cloudAnalysis).toBeNull();
+    expect(summary.trainedModels.lesion?.group).toBe('typical');
+  });
+});
