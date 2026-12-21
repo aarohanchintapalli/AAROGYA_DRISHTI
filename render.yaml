@@ -1,0 +1,124 @@
+# =========================================================================
+# Aarogya-Drishti on Render (free plan): Blueprint for all three services
+#
+#   aarogya-drishti-ai   Python web service  trained models (oral_model.pt, dental_model.pt)
+#   aarogya-drishti-api  Node web service    Express API + live consultation socket
+#   aarogya-drishti-web  Static site         React PWA
+#
+# The database is MongoDB Atlas (free M0); Render has no MongoDB.
+# Render > New > Blueprint > pick this repository. Values marked "sync: false" are asked
+# for when the Blueprint is created.
+#
+# The service URLs below assume Render gives each service its own name as the subdomain
+# (https://<name>.onrender.com). If a name was taken, Render adds a suffix: then update
+# AI_SERVICE_URL / CLIENT_ORIGIN (api) and VITE_API_BASE_URL (web) to the real URLs.
+# =========================================================================
+
+services:
+  # -----------------------------------------------------------------------
+  # 1. AI model service (FastAPI + PyTorch, CPU)
+  # -----------------------------------------------------------------------
+  - type: web
+    name: aarogya-drishti-ai
+    runtime: python
+    plan: free
+    region: singapore
+    # Built from the repository root: the model files sit there (ai_service/model.py).
+    buildCommand: >-
+      pip install --upgrade pip &&
+      pip install --extra-index-url https://download.pytorch.org/whl/cpu -r ai_service/requirements.txt
+    startCommand: uvicorn ai_service.main:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.9"
+
+  # -----------------------------------------------------------------------
+  # 2. API server (Node 20, Express, Socket.IO)
+  # -----------------------------------------------------------------------
+  - type: web
+    name: aarogya-drishti-api
+    runtime: node
+    plan: free
+    region: singapore
+    # Built from the repository root because server/ and client/ are npm workspaces.
+    # The copy steps match server/Dockerfile: translations and JSON config read at runtime.
+    buildCommand: >-
+      npm ci --include=dev &&
+      npm --workspace=server run build &&
+      mkdir -p server/dist/i18n server/dist/config &&
+      cp -r server/src/i18n/locales server/dist/i18n/ &&
+      cp server/src/config/*.json server/dist/config/
+    startCommand: npm --workspace=server run start
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: NODE_ENV
+        value: production
+      - key: SIMULATION_MODE
+        value: "true"
+      - key: LOG_LEVEL
+        value: info
+      - key: AGENDA_PROCESS_EVERY
+        value: 10 seconds
+
+      # Required. Render generates a random secret; the server will not start without one.
+      - key: JWT_SECRET
+        generateValue: true
+
+      # MongoDB Atlas connection string: mongodb+srv://USER:PASSWORD@CLUSTER/aarogya_drishti?retryWrites=true&w=majority
+      - key: MONGODB_URI
+        sync: false
+
+      # Other services (public URLs: free services cannot receive private-network traffic)
+      - key: AI_SERVICE_URL
+        value: https://aarogya-drishti-ai.onrender.com
+      - key: CLIENT_ORIGIN
+        value: https://aarogya-drishti-web.onrender.com
+
+      # First administrator, created on first start if the username does not exist.
+      # Password: 12+ characters. Change it in the app afterwards.
+      - key: BOOTSTRAP_ADMIN_USERNAME
+        sync: false
+      - key: BOOTSTRAP_ADMIN_PASSWORD
+        sync: false
+
+      # Demo testing switches. With these on, anyone can sign in with the demo accounts and
+      # patients with the fixed OTP 123456 (no SMS gateway on the free setup).
+      # Set both to "false" before any real patient uses the system.
+      - key: SEED_DEMO_ACCOUNTS
+        value: "true"
+      - key: ALLOW_DEMO_OTP
+        value: "true"
+
+      # Cloud AI for photo descriptions, chat and Dr. Drishti voice. Fill in at least one.
+      - key: AI_PROVIDER_ORDER
+        value: gemini,grok,cloudflare
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: CLOUDFLARE_ACCOUNT_ID
+        sync: false
+      - key: CLOUDFLARE_API_TOKEN
+        sync: false
+
+  # -----------------------------------------------------------------------
+  # 3. Website (React PWA, static)
+  # -----------------------------------------------------------------------
+  - type: web
+    name: aarogya-drishti-web
+    runtime: static
+    buildCommand: >-
+      npm ci --include=dev &&
+      npm --workspace=client run build
+    staticPublishPath: client/dist
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      # Baked into the build: every /api call and the live video socket go here.
+      - key: VITE_API_BASE_URL
+        value: https://aarogya-drishti-api.onrender.com
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
