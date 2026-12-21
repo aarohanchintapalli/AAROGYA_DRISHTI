@@ -7,6 +7,7 @@ import { createApp } from '../src/app.js';
 import { User } from '../src/modules/auth/userModel.js';
 import { Consent } from '../src/modules/consent/consentModel.js';
 import { Patient } from '../src/modules/patient/patientModel.js';
+import { AiScreening } from '../src/modules/ai/aiScreeningModel.js';
 import { getRoleCapabilities } from '../src/modules/auth/authorizationEngine.js';
 import { signAccessToken } from '../src/modules/auth/tokenService.js';
 import { createTestReplicaSet } from './setupReplSet.js';
@@ -15,6 +16,8 @@ const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(
 const gemini = { observedCondition: 'A pale area', conditionCategory: 'white_lesion', riskTier: 'moderate_risk_support', confidenceScore: 0.7, anatomicalSite: 'Cheek', visualFindings: ['Pale patch'], recommendedDoctor: { specialty: 'Dentist', facility: 'PHC', urgency: 'priority', timelineDays: 10, consultationReason: 'Review' }, answerText: 'A pale patch.', speechText: 'A pale patch.' };
 
 describe('Patient self-consent for their own photo analysis', () => {
+  let geminiJson: Record<string, unknown> = gemini;
+  let lastGeminiBody: any = null;
   let replSet: MongoMemoryReplSet;
   let app: ReturnType<typeof createApp>;
   let patientToken: string;
@@ -75,9 +78,11 @@ describe('Patient self-consent for their own photo analysis', () => {
     patientToken = signAccessToken({ userId: 'sc_pat', role: 'patient', scopes: getRoleCapabilities('patient'), patientId: 'PAT-SC-1' } as any);
     ashaToken = signAccessToken({ userId: 'sc_asha', role: 'asha', hospitalId: 'hosp_sc', scopes: getRoleCapabilities('asha') });
     const realFetch = globalThis.fetch;
-    vi.stubGlobal('fetch', vi.fn(async (url: any, init?: any) => String(url).includes('generativelanguage')
-      ? { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(gemini) }] } }] }) } as any
-      : realFetch(url, init)));
+    vi.stubGlobal('fetch', vi.fn(async (url: any, init?: any) => {
+      if (!String(url).includes('generativelanguage')) return realFetch(url, init);
+      lastGeminiBody = JSON.parse(init.body);
+      return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(geminiJson) }] } }] }) } as any;
+    }));
   }, 60000);
 
   afterAll(async () => {
@@ -138,5 +143,48 @@ describe('Patient self-consent for their own photo analysis', () => {
     const res = await analyze(patientToken, 'PAT-OTHER', 'true');
     expect(res.status).toBe(403);
     expect(await Consent.countDocuments({ patientId: 'PAT-OTHER' })).toBe(0);
+  });
+
+  it('sends up to five photos of the same mouth to the cloud AI and stores the extras privately', async () => {
+    const res = await request(app).post('/api/ai/analyze').set('Authorization', `Bearer ${ashaToken}`)
+      .field('patientId', 'PAT-SC-ASHA-1').field('consentGiven', 'true').field('clientId', crypto.randomUUID())
+      .attach('image', JPEG, { filename: 'mouth-1.jpg', contentType: 'image/jpeg' })
+      .attach('images', JPEG, { filename: 'mouth-2.jpg', contentType: 'image/jpeg' })
+      .attach('images', JPEG, { filename: 'mouth-3.jpg', contentType: 'image/jpeg' });
+    expect(res.status).toBe(200);
+    const parts = lastGeminiBody.contents.at(-1).parts;
+    expect(parts.filter((part: any) => part.inlineData)).toHaveLength(3);
+    expect(parts[0].text).toMatch(/3 photos of the same mouth/);
+    const saved: any = await AiScreening.findOne({ screeningId: res.body.data.screeningId }).lean();
+    expect(saved.additionalImageRefs).toHaveLength(2);
+    expect(saved.additionalImageRefs).not.toContain(saved.imageRef);
+
+    const summary = await request(app).get(`/api/ai/screenings/${res.body.data.screeningId}/summary`).set('Authorization', `Bearer ${ashaToken}`);
+    expect(summary.status).toBe(200);
+    expect(summary.body.data).toMatchObject({ photoCount: 3, analysisSource: 'detailed', analyzedByProvider: 'gemini' });
+  });
+
+  it('refuses more than five photos in one screening', async () => {
+    let req = request(app).post('/api/ai/analyze').set('Authorization', `Bearer ${ashaToken}`)
+      .field('patientId', 'PAT-SC-ASHA-1').field('consentGiven', 'true').field('clientId', crypto.randomUUID())
+      .attach('image', JPEG, { filename: 'mouth-1.jpg', contentType: 'image/jpeg' });
+    for (let i = 0; i < 5; i += 1) req = req.attach('images', JPEG, { filename: `extra-${i}.jpg`, contentType: 'image/jpeg' });
+    const res = await req;
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(res.status).toBeLessThan(500);
+  });
+
+  it('rejects a photo that does not show a mouth and saves nothing', async () => {
+    const before = await AiScreening.countDocuments({ patientId: 'PAT-SC-ASHA-1' });
+    geminiJson = { ...gemini, isOralPhoto: false, nonOralReason: 'The photo shows a room with chairs.' };
+    try {
+      const res = await analyze(ashaToken, 'PAT-SC-ASHA-1', 'true');
+      expect(res.status).toBe(422);
+      expect(res.body.error.code).toBe('IMAGE_QUALITY_REJECTED');
+      expect(res.body.error.message).toMatch(/does not show the inside of a mouth/);
+      expect(await AiScreening.countDocuments({ patientId: 'PAT-SC-ASHA-1' })).toBe(before);
+    } finally {
+      geminiJson = gemini;
+    }
   });
 });

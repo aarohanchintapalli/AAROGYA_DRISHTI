@@ -25,6 +25,9 @@ import { FIELD_WORKER_ROLES, getWorkerAccessiblePatient } from '../patient/worke
 export const aiRouter = Router();
 
 // Multer memory storage configured strictly for 8 MB, JPEG/PNG only
+/** Extra photos of the same mouth accepted with one screening, besides the main photo. */
+const MAX_EXTRA_PHOTOS = 4;
+
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
@@ -173,6 +176,10 @@ function buildWorkerScreeningSummary(screening: any, language: SummaryLanguage =
     screeningId: summary.screeningId,
     createdAt: summary.createdAt,
     riskLevel: summary.riskLevel,
+    // Who produced the result (cloud AI or the trained fallback model) and how many photos it saw; no clinical detail.
+    analysisSource: summary.analysisSource,
+    analyzedByProvider: summary.cloudAnalysis?.provider || null,
+    photoCount: summary.photoCount,
     summary: summary.summary,
     findingTypeLabel: summary.findingTypeLabel,
     nextStep: summary.nextStep,
@@ -266,7 +273,19 @@ aiRouter.post(
   '/analyze',
   requireAuth,
   requireScreeningRole,
-  upload.single('image'),
+  // One main photo under "image" and up to four more of the same mouth under "images" (5 in all).
+  (req: Request, res: Response, next: NextFunction) => {
+    upload.fields([{ name: 'image', maxCount: 1 }, { name: 'images', maxCount: MAX_EXTRA_PHOTOS }])(req, res, (err?: unknown) => {
+      if (err instanceof multer.MulterError) {
+        const tooMany = err.code === 'LIMIT_UNEXPECTED_FILE' || err.code === 'LIMIT_FILE_COUNT';
+        res.envelopeError(tooMany ? 'TOO_MANY_PHOTOS' : 'IMAGE_UPLOAD_INVALID', tooMany ? `Send one main photo under "image" and at most ${MAX_EXTRA_PHOTOS} more under "images".` : err.message, undefined, err.code === 'LIMIT_FILE_SIZE' ? 413 : 400);
+        return;
+      }
+      if (err) { next(err); return; }
+      req.file = ((req.files || {}) as Record<string, Express.Multer.File[]>).image?.[0];
+      next();
+    });
+  },
   async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
     try {
       if (!req.file) {
@@ -298,10 +317,12 @@ aiRouter.post(
         return;
       }
 
+      const extraFiles = (((req.files || {}) as Record<string, Express.Multer.File[]>).images || []).slice(0, MAX_EXTRA_PHOTOS);
       const analysis = await analyzeOralScreeningImage({
         buffer: req.file.buffer,
         filename: req.file.originalname || 'oral_screening.jpg',
         mimeType: req.file.mimetype,
+        ...(extraFiles.length ? { extraImages: extraFiles.map((file) => ({ buffer: file.buffer, mimeType: file.mimetype })) } : {}),
         patientNote: req.body.patientNote || req.body.clinicalNote,
         language: req.body.language || 'en',
       });
@@ -317,6 +338,7 @@ aiRouter.post(
 
       // 2. Store image in private storage
       let imageRef: string | undefined;
+      const additionalImageRefs: string[] = [];
       try {
         const storedFile = await savePrivateFile({
           originalFilename: req.file.originalname || 'oral_screening.jpg',
@@ -328,6 +350,18 @@ aiRouter.post(
           hospitalId,
         });
         imageRef = storedFile.fileId;
+        for (const [index, file] of extraFiles.entries()) {
+          const extra = await savePrivateFile({
+            originalFilename: file.originalname || `oral_screening_${index + 2}.jpg`,
+            mimeType: file.mimetype,
+            buffer: file.buffer,
+            uploader: req.user!,
+            category: 'patients/oral-images',
+            patientId,
+            hospitalId,
+          });
+          additionalImageRefs.push(extra.fileId);
+        }
       } catch (storageErr) {
         logger.error({ err: storageErr }, 'Failed saving private image');
         throw new Error('The screening photo could not be stored securely. No result was saved.');
@@ -358,6 +392,7 @@ aiRouter.post(
         modelVersion: aiResponseData.model_version || 'v1.0.0-efficientnet_b0',
         source: 'server',
         imageRef,
+        ...(additionalImageRefs.length ? { additionalImageRefs } : {}),
         imageQuality: aiResponseData.image_quality,
         ...modules,
         combinedRecommendation: combinedRec,

@@ -138,7 +138,11 @@ export async function runTrainedModels(image: ScreeningImage): Promise<{ oralMod
  * from Gemini, Grok or Cloudflare. They run in parallel and each result is kept separately.
  * When the cloud AI answers it is the main result; the trained models are stored alongside as a secondary view.
  */
+export const NOT_ORAL_PHOTO_MESSAGE = 'This photo does not show the inside of a mouth. Take a close, well-lit photo of the lips, teeth, gums, tongue or cheeks and try again.';
+
 export async function analyzeOralScreeningImage(input: ScreeningImage & {
+  /** Up to four more photos of the same mouth; only the cloud AI looks at them. */
+  extraImages?: Array<{ buffer: Buffer; mimeType: string }>;
   patientNote?: string;
   language?: 'en' | 'te' | 'hi' | 'ta' | 'kn' | 'ml';
 }): Promise<OralImageAnalysis> {
@@ -148,6 +152,7 @@ export async function analyzeOralScreeningImage(input: ScreeningImage & {
       return await analyzeOralPhotoWithGemini({
         imageBase64: input.buffer.toString('base64'),
         mimeType: input.mimeType,
+        ...(input.extraImages?.length ? { extraImages: input.extraImages.slice(0, 4).map((img) => ({ imageBase64: img.buffer.toString('base64'), mimeType: img.mimeType })) } : {}),
         patientNote: input.patientNote,
         language: input.language,
       });
@@ -163,6 +168,11 @@ export async function analyzeOralScreeningImage(input: ScreeningImage & {
   if (!geminiAnalysis) {
     if (!oralModel) throw oralError;
     return { ...oralModel, ...trained };
+  }
+
+  // The cloud AI saw no mouth: refuse the photo, so a room or a face from afar is never saved as a screening.
+  if (geminiAnalysis.isOralPhoto === false) {
+    throw new InvalidScreeningImageError(geminiAnalysis.nonOralReason ? `${NOT_ORAL_PHOTO_MESSAGE} (${geminiAnalysis.nonOralReason})` : NOT_ORAL_PHOTO_MESSAGE);
   }
 
   const imageQuality = oralModel?.imageQuality

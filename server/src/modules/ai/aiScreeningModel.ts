@@ -48,6 +48,8 @@ export interface IAiScreening extends Document {
   modelVersion: string;
   source: 'server' | 'on-device';
   imageRef?: string;
+  /** Up to four more private photos of the same mouth, sent with the main photo. */
+  additionalImageRefs?: string[];
   imageQuality?: {
     ok: boolean;
     reason?: string | null;
@@ -207,6 +209,10 @@ const AiScreeningSchema = new Schema<IAiScreening>(
     },
     imageRef: {
       type: String,
+    },
+    additionalImageRefs: {
+      type: [String],
+      default: undefined,
     },
     imageQuality: {
       ok: { type: Boolean, default: true },

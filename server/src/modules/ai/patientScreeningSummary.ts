@@ -192,6 +192,8 @@ export function buildPatientScreeningSummary(screening: any, language: SummaryLa
     reanalysisOf: screening.reanalysisOf || null,
     // Private file id; the photo is only downloadable through the JWT-protected, scope-checked storage route.
     imageRef: screening.imageRef || null,
+    // Main photo plus any extra photos of the same mouth sent with it.
+    photoCount: screening.imageRef ? 1 + (Array.isArray(screening.additionalImageRefs) ? screening.additionalImageRefs.length : 0) : 0,
     // 'detailed' = vision model description available; 'basic' = only the small fallback classifier ran.
     analysisSource: detailed ? 'detailed' as const : 'basic' as const,
     analyzedBy: detailed ? (typeof g.analyzedByModel === 'string' ? g.analyzedByModel : 'gemini') : (screening.modelVersion || null),

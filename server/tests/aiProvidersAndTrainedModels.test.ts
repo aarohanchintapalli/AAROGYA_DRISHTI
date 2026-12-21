@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import axios from 'axios';
 import { getConfiguredAiProviders, isAnyAiProviderConfigured } from '../src/modules/assistant/aiProviders.js';
-import { analyzeOralPhotoWithGemini } from '../src/modules/assistant/geminiService.js';
+import { analyzeOralPhotoWithGemini, generateChatResponseWithGemini } from '../src/modules/assistant/geminiService.js';
 import { analyzeOralScreeningImage, InvalidScreeningImageError, toScreeningModules } from '../src/modules/ai/aiAnalysisService.js';
 import { buildPatientScreeningSummary } from '../src/modules/ai/patientScreeningSummary.js';
 
@@ -139,6 +139,33 @@ describe('Trained models alongside cloud AI', () => {
     expect(toScreeningModules(cloudOnly).moduleA.label).toBe('low_risk_support');
   });
 
+  it('refuses a photo the cloud AI says is not a mouth, even if the trained models scored it', async () => {
+    vi.stubEnv('GEMINI_API_KEY', 'g');
+    stubProviders({ gemini: () => geminiReply(JSON.stringify({ ...visionJson, isOralPhoto: false, nonOralReason: 'A face seen from far away.' })) });
+    stubModels(oral, dental);
+    await expect(analyzeOralScreeningImage(image)).rejects.toBeInstanceOf(InvalidScreeningImageError);
+    await expect(analyzeOralScreeningImage(image)).rejects.toThrow(/does not show the inside of a mouth.*far away/);
+  });
+
+  it('passes extra photos of the same mouth to Gemini and Grok, at most four', async () => {
+    vi.stubEnv('GEMINI_API_KEY', 'g');
+    const calls = stubProviders({ gemini: () => geminiReply(JSON.stringify(visionJson)) });
+    stubModels(oral, dental);
+    const extra = { buffer: Buffer.from('second'), mimeType: 'image/png' };
+    const analysis = await analyzeOralScreeningImage({ ...image, extraImages: [extra, extra, extra, extra, extra] });
+    const parts = calls[0].body.contents.at(-1).parts;
+    expect(parts.filter((part: any) => part.inlineData)).toHaveLength(5);
+    expect(parts[2].inlineData).toEqual({ mimeType: 'image/png', data: Buffer.from('second').toString('base64') });
+    expect(analysis.geminiAnalysis).toMatchObject({ photoCount: 5, isOralPhoto: true });
+
+    vi.stubEnv('GEMINI_API_KEY', '');
+    vi.stubEnv('XAI_API_KEY', 'x');
+    const grokCalls = stubProviders({ grok: () => grokReply(JSON.stringify(visionJson)) });
+    await analyzeOralPhotoWithGemini({ ...photo, extraImages: [{ imageBase64: 'd29ybGQ=', mimeType: 'image/jpeg' }] });
+    const content = grokCalls[0].body.input.at(-1).content;
+    expect(content.filter((item: any) => item.type === 'input_image')).toHaveLength(2);
+  });
+
   it('never returns a made-up result when nothing could analyse the photo', async () => {
     stubModels(new Error('offline'), dental);
     await expect(analyzeOralScreeningImage(image)).rejects.toMatchObject({ code: 'AI_PROVIDER_UNAVAILABLE' });
@@ -146,5 +173,28 @@ describe('Trained models alongside cloud AI', () => {
     await expect(analyzeOralScreeningImage(image)).rejects.toBeInstanceOf(InvalidScreeningImageError);
     stubModels({ ...oral, is_placeholder: true }, dental);
     await expect(analyzeOralScreeningImage(image)).rejects.toMatchObject({ code: 'AI_PROVIDER_UNAVAILABLE' });
+  });
+});
+
+describe('Assistant chat wording guard (Invariant 1)', () => {
+  const blocked = ['can', 'cer'].join('');
+  it('drops unsafe suggested actions and keeps the safe ones', async () => {
+    vi.stubEnv('GEMINI_API_KEY', 'g');
+    stubProviders({ gemini: () => geminiReply(JSON.stringify({
+      answerText: 'Clean your tongue once every day.',
+      speechText: 'Clean your tongue once every day.',
+      suggestedActions: ['Learn about tongue scrapers', `Check oral ${blocked} screening camps`, 'Find nearest clinic'],
+    })) });
+    const reply = await generateChatResponseWithGemini({ message: 'How often should I clean my tongue?', language: 'en', languageMode: 'manual' });
+    expect(reply.answerText).toBe('Clean your tongue once every day.');
+    expect(reply.suggestedActions).toEqual(['Learn about tongue scrapers', 'Find nearest clinic']);
+  });
+
+  it('replaces an unsafe answer with safe guidance', async () => {
+    vi.stubEnv('GEMINI_API_KEY', 'g');
+    stubProviders({ gemini: () => geminiReply(JSON.stringify({ answerText: `This could be ${blocked}.`, speechText: 'ok', suggestedActions: [] })) });
+    const reply = await generateChatResponseWithGemini({ message: 'What is this patch?', language: 'en', languageMode: 'manual' });
+    expect(reply.answerText).not.toMatch(new RegExp(blocked, 'i'));
+    expect(reply.suggestedActions.length).toBeGreaterThan(0);
   });
 });

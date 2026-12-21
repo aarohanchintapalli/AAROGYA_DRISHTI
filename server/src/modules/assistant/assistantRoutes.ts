@@ -259,6 +259,8 @@ export function offlineAnalyzeOralPhoto(patientNote: string, lang: string): Oral
     speechText,
     language: (lang as any) || 'en',
     suggestedActions: ['Book Dental Appointment', 'Locate Nearest PHC', 'Oral Health Tips'],
+    isOralPhoto: true,
+    photoCount: 1,
     disclaimer:
       'DEMO AI SCREENING SUPPORT ONLY — CONTAINS NO CONFIRMED FINDINGS OR STAGING. REQUIRES CLINICIAN REVIEW.',
     analyzedByModel: 'Offline Rule-Based Heuristic',

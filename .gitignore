@@ -26,3 +26,6 @@ ml_training/.venv/
 ml_training/*.pt
 ml_training/*.onnx
 
+
+# Mobile app: kept on this machine only, never pushed
+mobile/

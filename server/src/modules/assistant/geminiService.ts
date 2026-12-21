@@ -39,6 +39,11 @@ export interface OralPhotoAnalysisResult {
   disclaimer: string;
   analyzedByModel: string;
   analyzedByProvider?: AiProviderName;
+  /** false when the AI saw no mouth in the photo (a face from afar, a room, a document…). */
+  isOralPhoto: boolean;
+  nonOralReason?: string;
+  /** How many photos of the same mouth the AI looked at. */
+  photoCount: number;
 }
 
 export interface GeminiChatMessage {
@@ -102,6 +107,8 @@ const ORAL_HEALTH_INFORMATION_SOURCES = [
 export async function analyzeOralPhotoWithGemini(params: {
   imageBase64: string;
   mimeType?: string;
+  /** Up to four more photos of the same mouth from other angles. */
+  extraImages?: Array<{ imageBase64: string; mimeType?: string }>;
   patientNote?: string;
   language?: 'en' | 'te' | 'hi' | 'ta' | 'kn' | 'ml';
 }): Promise<OralPhotoAnalysisResult> {
@@ -109,6 +116,8 @@ export async function analyzeOralPhotoWithGemini(params: {
 
   // Clean base64 string if it contains data URI header
   const cleanBase64 = imageBase64.replace(/^data:image\/\w+;base64,/, '');
+  const extras = (params.extraImages || []).slice(0, 4).map((img) => ({ mimeType: img.mimeType || 'image/jpeg', base64: img.imageBase64.replace(/^data:image\/\w+;base64,/, '') }));
+  const photoCount = 1 + extras.length;
 
   const languageNames: Record<typeof language, string> = {
     en: 'clear, accessible Indian English',
@@ -130,11 +139,15 @@ Rules:
 - Describe visual findings precisely: colour, approximate size compared with nearby teeth, shape, borders (smooth or irregular), surface (smooth, rough, raised, ulcerated) and location.
 - Do not infer identity, history or symptoms that were not supplied. If the photo is blurry, too dark or does not show the mouth, say so and set confidenceScore low.
 - confidenceScore (0 to 1) means how clearly the photo shows the features you describe.
+- First decide whether the photo shows the inside of a human mouth (lips, teeth, gums, tongue, cheeks, palate or floor of the mouth) close enough to examine. A whole face from a distance, a room, an object, a document, an animal or a screen is NOT an oral photo. Set isOralPhoto to false for those and give a short nonOralReason; fill the other fields with neutral placeholders and riskTier low_risk_support.
+- When several photos are attached they show the same mouth from different angles: combine what they show into one description, and set isOralPhoto to false if any photo does not show a mouth.
 ${langPrompt}
 The speechText field is read aloud: plain spoken sentences without markdown, emojis or URLs.
 
 Respond only with valid JSON matching this structure:
 {
+  "isOralPhoto": true,
+  "nonOralReason": "empty when isOralPhoto is true; otherwise what the photo shows instead",
   "observedCondition": "one sentence describing the main visible appearance",
   "conditionCategory": "white_lesion | red_lesion | ulcerative | pigmented | dental_caries | benign_mucosa | other",
   "riskTier": "low_risk_support | moderate_risk_support | high_risk_support",
@@ -163,9 +176,10 @@ Respond only with valid JSON matching this structure:
     system: systemPrompt,
     turns: [{
       role: 'user',
-      text: `Review this oral photo for screening support only. Patient notes: "${patientNote || 'No additional notes provided'}". Describe the visible features in detail and suggest a clinician type for an in-person review.`,
+      text: `${photoCount > 1 ? `${photoCount} photos of the same mouth are attached. ` : ''}Review this oral photo for screening support only. Patient notes: "${patientNote || 'No additional notes provided'}". Describe the visible features in detail and suggest a clinician type for an in-person review.`,
     }],
     image: { mimeType, base64: cleanBase64 },
+    ...(extras.length ? { extraImages: extras } : {}),
     maxOutputTokens: 6144,
   }, validateOralAnalysis);
 
@@ -217,6 +231,9 @@ Respond only with valid JSON matching this structure:
       'DEMO AI SCREENING SUPPORT ONLY — CONTAINS NO CONFIRMED CLINICAL FINDINGS. REQUIRES IN-PERSON CLINICIAN REVIEW.',
     analyzedByModel: usedModel,
     analyzedByProvider: provider,
+    isOralPhoto: parsed.isOralPhoto !== false,
+    ...(parsed.isOralPhoto === false ? { nonOralReason: safeText(parsed.nonOralReason, 'The photo does not show the inside of a mouth.', 300) } : {}),
+    photoCount,
   };
 }
 
@@ -310,16 +327,21 @@ Respond ONLY with a valid JSON object matching:
     if (!answer || typeof answer !== 'object') throw new Error('The AI provider returned an incomplete chat response.');
   });
 
+  // Invariant 1: chat replies go through the same wording guard as photo results. An unsafe answer is replaced by
+  // safe guidance and unsafe suggested actions are dropped (they are shown to patients as tappable buttons).
+  const fallbackAnswer = 'I am here to guide your oral health navigation. Please consult a medical officer at your nearest PHC.';
+  const fallbackSpeech = 'I am here to help you. Please visit your nearest health centre for an oral checkup.';
+  const suggestedActions = safeList(parsed.suggestedActions, 4);
   return {
-    answerText: parsed.answerText || 'I am here to guide your oral health navigation. Please consult a medical officer at your nearest PHC.',
-    speechText: parsed.speechText || 'I am here to help you. Please visit your nearest health centre for an oral checkup.',
+    answerText: safeText(parsed.answerText, fallbackAnswer, 4000),
+    speechText: safeText(parsed.speechText, fallbackSpeech, 4000),
     language: targetLang,
     intent: parsed.intent || 'healthcare_inquiry',
     animation: parsed.animation || 'explaining',
     expression: parsed.expression || 'friendly',
     gesture: parsed.gesture || 'open_hand',
     topic: parsed.topic || 'oral_health',
-    suggestedActions: Array.isArray(parsed.suggestedActions) ? parsed.suggestedActions : ['Find Nearest PHC', 'Doctor Consultation'],
+    suggestedActions: suggestedActions.length ? suggestedActions : ['Find Nearest PHC', 'Doctor Consultation'],
     doctorRecommendation: parsed.doctorRecommendation || undefined,
   };
 }

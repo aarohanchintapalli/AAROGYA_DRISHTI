@@ -14,6 +14,8 @@ export interface AiRequest {
   turns: Array<{ role: 'user' | 'assistant'; text: string }>;
   /** Attached to the last user turn. */
   image?: { mimeType: string; base64: string };
+  /** More photos of the same subject, after `image`. Gemini and Grok receive them all; Cloudflare only `image`. */
+  extraImages?: Array<{ mimeType: string; base64: string }>;
   maxOutputTokens: number;
 }
 
@@ -109,7 +111,7 @@ async function callGemini(request: AiRequest, deadline: number): Promise<AiReply
     parts: [
       { text: turn.text },
       ...(request.image && index === request.turns.length - 1
-        ? [{ inlineData: { mimeType: request.image.mimeType, data: request.image.base64 } }]
+        ? [request.image, ...(request.extraImages || [])].map((img) => ({ inlineData: { mimeType: img.mimeType, data: img.base64 } }))
         : []),
     ],
   }));
@@ -151,7 +153,7 @@ async function callGrok(request: AiRequest, deadline: number): Promise<AiReply> 
       role: turn.role,
       content: request.image && index === request.turns.length - 1
         ? [
-            { type: 'input_image', image_url: `data:${request.image.mimeType};base64,${request.image.base64}`, detail: 'high' },
+            ...[request.image, ...(request.extraImages || [])].map((img) => ({ type: 'input_image', image_url: `data:${img.mimeType};base64,${img.base64}`, detail: 'high' })),
             { type: 'input_text', text: turn.text },
           ]
         : turn.text,

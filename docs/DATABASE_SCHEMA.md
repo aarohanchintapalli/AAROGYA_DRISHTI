@@ -435,6 +435,7 @@ erDiagram
   - `modelVersion`: `String` (Model identifier)
   - `source`: `Enum['server', 'on-device']`
   - `imageRef`: `String` (File reference in private storage)
+  - `additionalImageRefs`: `[String]` (optional; up to 4 more private photos of the same mouth sent with the main photo, each its own hashed private file)
   - `imageQuality`: `Object` (`{ ok, reason, blurScore, brightness }`)
   - `moduleA`: `Object` (Structured Mucosal Lesion analysis with configurable classes)
   - `moduleB`: `Object` (`{ findings: Array<{ label, probability, threshold, flagged }>, seeDentistRecommended, modelVersion, source, imageRef }`)
