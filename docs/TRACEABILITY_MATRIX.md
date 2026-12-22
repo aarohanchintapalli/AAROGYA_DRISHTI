@@ -498,6 +498,7 @@ Owner-requested exact patient-ID lookup across facilities: implemented in `patie
 
 - Direct oral and dental predictors, failed verification and corrupt uploads are covered by `ai_service/test_mouth_gate.py`.
 - Clinical screening, consent, cloud fallback, re-analysis and assistant rejection are covered by `server/tests/aiProvidersAndTrainedModels.test.ts`, `patientSelfConsent.test.ts`, `screeningReanalysis.test.ts` and `geminiIntegration.test.ts`.
+- Cloud AI mouth check when the AI service is unreachable (accept → Gemini-only result, reject → 422, both down → 503) is covered by `server/tests/aiProvidersAndTrainedModels.test.ts`.
 
 - Version 2 uses a normalized reference from 283 distinct, clear training examples accepted by the initial check. Run `python scripts/check_mouth_gate.py` to compare image acceptance after excluding byte-identical duplicates. The Testing folder was used for development. Validation is from the same dataset and cannot establish external validity.
 - In AI Screening Review, the treating doctor can select an existing photo, inspect the screening summary and submit a patient-visible note. The patient sees the note on the original result after reload. The local two-session browser check used the actual patient and doctor APIs with a seeded account for each role.

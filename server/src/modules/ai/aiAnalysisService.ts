@@ -1,7 +1,7 @@
 import axios from 'axios';
 import FormData from 'form-data';
 import { logger } from '../../config/logger.js';
-import { analyzeOralPhotoWithGemini, isAnyAiProviderConfigured, OralPhotoAnalysisResult } from '../assistant/geminiService.js';
+import { analyzeOralPhotoWithGemini, checkPhotoShowsMouthWithAi, isAnyAiProviderConfigured, OralPhotoAnalysisResult } from '../assistant/geminiService.js';
 
 // Read on each call: server.ts loads .env only after this module has been imported.
 const aiServiceUrl = () => (process.env.AI_SERVICE_URL?.trim() || 'http://127.0.0.1:8000').replace(/\/+$/, '');
@@ -100,9 +100,28 @@ async function callModelService(path: string, image: ScreeningImage, unavailable
   return data;
 }
 
-/** Run before any optional external provider or text-only fallback sees a photo request. */
+/**
+ * Run before any optional external provider or text-only fallback sees a photo request.
+ * When the trained-model service cannot be reached and a cloud AI is configured, the cloud AI checks the photo instead;
+ * a photo it does not accept as a mouth photo is rejected before any detailed analysis.
+ */
 export async function verifyMouthPhoto(image: ScreeningImage): Promise<void> {
-  await callModelService('/validate-mouth', image, 'Mouth photo verification is unavailable. Please try again later.');
+  try {
+    await callModelService('/validate-mouth', image, 'Mouth photo verification is unavailable. Please try again later.');
+  } catch (error) {
+    if (!(error instanceof AiProviderUnavailableError) || !isAnyAiProviderConfigured()) throw error;
+    logger.warn('Mouth photo check service unavailable; using cloud AI to check the photo');
+    let check: Awaited<ReturnType<typeof checkPhotoShowsMouthWithAi>>;
+    try {
+      check = await checkPhotoShowsMouthWithAi({ imageBase64: image.buffer.toString('base64'), mimeType: image.mimeType });
+    } catch (aiError) {
+      logger.warn({ err: aiError instanceof Error ? aiError.message.slice(0, 200) : 'unknown' }, 'Cloud AI mouth photo check failed');
+      throw error;
+    }
+    if (!check.showsMouth) {
+      throw new InvalidScreeningImageError('Please take a clear close-up inside the mouth showing teeth, gums, tongue or inner cheek.', 'MOUTH_PHOTO_REQUIRED');
+    }
+  }
 }
 
 /** Module A: trained mouth-lining model (normal, benign_inflammatory, opmd, suspected_malignant). */

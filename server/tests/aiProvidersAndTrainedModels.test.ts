@@ -140,18 +140,45 @@ describe('Trained models alongside cloud AI', () => {
     expect(toScreeningModules(cloudOnly).moduleA.label).toBe('low_risk_support');
   });
 
-  it('does not send rejected or unverified images to cloud AI, even if configured', async () => {
+  it('does not send images rejected by the mouth check to cloud AI analysis', async () => {
     vi.stubEnv('GEMINI_API_KEY', 'g');
     const calls = stubProviders({ gemini: () => geminiReply(JSON.stringify(visionJson)) });
     const post = vi.spyOn(axios, 'post');
     post.mockRejectedValueOnce({ isAxiosError: true, response: { status: 422, data: { detail: { code: 'MOUTH_PHOTO_REQUIRED' } } } });
     await expect(analyzeOralScreeningImage(image)).rejects.toMatchObject({ code: 'MOUTH_PHOTO_REQUIRED', statusCode: 422 });
-    post.mockResolvedValueOnce({ data: oral });
-    await expect(analyzeOralScreeningImage(image)).rejects.toMatchObject({ statusCode: 503 });
-    post.mockRejectedValueOnce(new Error('offline'));
-    await expect(analyzeOralScreeningImage(image)).rejects.toMatchObject({ statusCode: 503 });
     expect(calls).toHaveLength(0);
-    expect(post).toHaveBeenCalledTimes(3);
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses Gemini alone when the trained-model service is down, after Gemini accepts the mouth photo', async () => {
+    vi.stubEnv('GEMINI_API_KEY', 'g');
+    const replies = [JSON.stringify({ showsMouth: true }), JSON.stringify(visionJson)];
+    const calls = stubProviders({ gemini: () => geminiReply(replies.shift()!) });
+    vi.spyOn(axios, 'post').mockRejectedValue(new Error('404 Not Found'));
+
+    const analysis = await analyzeOralScreeningImage(image);
+
+    expect(calls).toHaveLength(2);
+    expect(calls[0].body.systemInstruction?.parts?.[0]?.text ?? JSON.stringify(calls[0].body)).toMatch(/showsMouth/);
+    expect(analysis.geminiAnalysis?.riskTier).toBe('low_risk_support');
+    expect(analysis.modelVersion).toMatch(/^gemini-vision-/);
+    expect(analysis.oralModel).toBeUndefined();
+    expect(analysis.dentalModel).toBeUndefined();
+  });
+
+  it('rejects the photo when the trained-model service is down and Gemini says it is not a mouth', async () => {
+    vi.stubEnv('GEMINI_API_KEY', 'g');
+    const calls = stubProviders({ gemini: () => geminiReply(JSON.stringify({ showsMouth: false })) });
+    vi.spyOn(axios, 'post').mockRejectedValue(new Error('offline'));
+    await expect(analyzeOralScreeningImage(image)).rejects.toMatchObject({ code: 'MOUTH_PHOTO_REQUIRED', statusCode: 422 });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('still returns 503 when both the trained-model service and the cloud AI check fail', async () => {
+    vi.stubEnv('GEMINI_API_KEY', 'g');
+    stubProviders({ gemini: () => fail(500) });
+    vi.spyOn(axios, 'post').mockRejectedValue(new Error('offline'));
+    await expect(analyzeOralScreeningImage(image)).rejects.toMatchObject({ code: 'AI_PROVIDER_UNAVAILABLE', statusCode: 503 });
   });
 
   it('never returns a made-up result when nothing could analyse the photo', async () => {

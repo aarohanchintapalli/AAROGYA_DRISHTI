@@ -220,6 +220,26 @@ Respond only with valid JSON matching this structure:
   };
 }
 
+/**
+ * Cloud AI mouth-photo check, used only when the trained-model service cannot verify the photo.
+ * Returns whether the image is a real close-up photo of the inside of a human mouth.
+ */
+export async function checkPhotoShowsMouthWithAi(params: { imageBase64: string; mimeType?: string }): Promise<{ showsMouth: boolean; provider: AiProviderName; model: string }> {
+  const cleanBase64 = params.imageBase64.replace(/^data:image\/\w+;base64,/, '');
+  const { parsed, provider, model } = await requestAiJson({
+    system: `You check photos before an oral-health screening tool reviews them.
+Answer showsMouth true only when the image is a real camera photo that clearly shows the inside of a human mouth or the oral area: teeth, gums, tongue, inner cheek, inner lip, palate or floor of the mouth.
+Answer showsMouth false for logos, drawings, cartoons, screenshots, documents, text, objects, animals, other body parts, or a face where the inside of the mouth is not visible.
+Respond only with valid JSON: {"showsMouth": true}`,
+    turns: [{ role: 'user', text: 'Does this photo show the inside of a human mouth?' }],
+    image: { mimeType: params.mimeType || 'image/jpeg', base64: cleanBase64 },
+    maxOutputTokens: 1024,
+  }, (value) => {
+    if (typeof value?.showsMouth !== 'boolean') throw new Error('The AI provider did not answer the mouth photo check.');
+  });
+  return { showsMouth: parsed.showsMouth, provider, model };
+}
+
 /** Structural validation of the AI JSON (throws on unusable responses). */
 function validateOralAnalysis(parsed: any): void {
   const validRiskTiers = ['low_risk_support', 'moderate_risk_support', 'high_risk_support'];
