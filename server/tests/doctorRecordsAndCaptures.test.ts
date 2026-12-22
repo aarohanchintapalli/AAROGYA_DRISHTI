@@ -1,3 +1,4 @@
+import axios from 'axios';
 import crypto from 'node:crypto';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import request from 'supertest';
@@ -29,6 +30,8 @@ describe('Doctor availability ranges, patient record lookup and live-call captur
     replSet = await createTestReplicaSet('rsDoctorRecords');
     await mongoose.connect(replSet.getUri());
     app = createApp();
+    // Finish creating the appointment indexes before the first booking transaction.
+    await Appointment.init();
     await Hospital.create([
       { hospitalId: H1, name: 'Facility One', type: 'district_hospital', district: 'ASR', mandal: 'Paderu' },
       { hospitalId: H2, name: 'Facility Two', type: 'area_hospital', district: 'ASR', mandal: 'Araku' },
@@ -43,6 +46,7 @@ describe('Doctor availability ranges, patient record lookup and live-call captur
   }, 60000);
 
   afterAll(async () => {
+    vi.restoreAllMocks();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     await mongoose.disconnect();
@@ -113,11 +117,16 @@ describe('Doctor availability ranges, patient record lookup and live-call captur
     expect((await request(app).get(path)).status).toBe(401);
     expect((await request(app).get(path).set('Authorization', `Bearer ${token.patient}`)).status).toBe(403);
     expect((await request(app).get('/api/v1/patient-records/NO-SUCH-PATIENT').set('Authorization', `Bearer ${token.rec_doc_c}`)).status).toBe(404);
-    await User.updateOne({ userId: 'rec_doc_c' }, { verificationStatus: 'pending_verification' });
-    expect((await request(app).get(path).set('Authorization', `Bearer ${token.rec_doc_c}`)).status).toBe(403);
-    await User.updateOne({ userId: 'rec_doc_c' }, { verificationStatus: 'verified', status: 'inactive' });
-    expect((await request(app).get(path).set('Authorization', `Bearer ${token.rec_doc_c}`)).status).toBe(403);
-    await User.updateOne({ userId: 'rec_doc_c' }, { status: 'active' });
+    try {
+      await User.updateOne({ userId: 'rec_doc_c' }, { verificationStatus: 'pending_verification' });
+      expect((await request(app).get(path).set('Authorization', `Bearer ${token.rec_doc_c}`)).status).toBe(403);
+      await User.updateOne({ userId: 'rec_doc_c' }, { verificationStatus: 'verified', status: 'inactive' });
+      const inactive = await request(app).get(path).set('Authorization', `Bearer ${token.rec_doc_c}`);
+      expect(inactive.status).toBe(401);
+      expect(inactive.body.error.code).toBe('ACCOUNT_INACTIVE');
+    } finally {
+      await User.updateOne({ userId: 'rec_doc_c' }, { verificationStatus: 'verified', status: 'active' });
+    }
   });
 
   it('saves a live-call capture to the patient record, notifies via records, and gates AI analysis on consent', async () => {
@@ -147,9 +156,15 @@ describe('Doctor availability ranges, patient record lookup and live-call captur
     const mine = await request(app).get('/api/v1/consultation-sessions/captures/my').set('Authorization', `Bearer ${token.patient}`);
     expect(mine.body.data.captures[0].captureId).toBe(captureId);
 
+    // Synthetic frame bytes must stay local. Exercise the cloud fallback with trained predictors offline.
+    const model = vi.spyOn(axios, 'post').mockImplementation(async (url: string) => {
+      if (url.endsWith('/validate-mouth')) return { data: { mouth_verified: true } };
+      throw new Error('Predictor offline in cloud fallback fixture');
+    });
     const noConsent = await request(app).post(`/api/v1/consultation-sessions/captures/${captureId}/analyze`).set('Authorization', `Bearer ${token.rec_doc_a}`);
     expect(noConsent.status).toBe(403);
     expect(noConsent.body.error.code).toBe('CONSENT_REQUIRED');
+    expect(model).not.toHaveBeenCalled();
 
     await Consent.create({ consentId: 'cns_rec_1', patientId: 'PAT-REC-1', purpose: 'screening_ai_analysis', status: 'granted', validUntil: new Date(Date.now() + 86400000), actorId: 'rec_pat', actorRole: 'patient', language: 'en', simulation: true });
     vi.stubEnv('GEMINI_API_KEY', 'test-key');
@@ -159,6 +174,7 @@ describe('Doctor availability ranges, patient record lookup and live-call captur
     } as any : realFetch(url, init)));
     const analysed = await request(app).post(`/api/v1/consultation-sessions/captures/${captureId}/analyze`).set('Authorization', `Bearer ${token.rec_doc_a}`);
     expect(analysed.status).toBe(200);
+    expect(model.mock.calls[0][0]).toMatch(/\/validate-mouth$/);
     expect(analysed.body.data.summary.riskLevel).toBe('moderate');
     const replay = await request(app).post(`/api/v1/consultation-sessions/captures/${captureId}/analyze`).set('Authorization', `Bearer ${token.rec_doc_a}`);
     expect(replay.body.data.screeningId).toBe(analysed.body.data.screeningId);

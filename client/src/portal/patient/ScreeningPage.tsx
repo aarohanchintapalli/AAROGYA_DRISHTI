@@ -7,6 +7,7 @@ import { PatternChecks, RecordPatternChecks } from '../PatternChecks';
 import reference from '../../services/scoreReference.json';
 import { accessToken, api, ApiError, fmtDateTime, isNetworkError, newMutationId, Translate, useApi } from '../lib';
 import { OfflineScreeningResult, runOfflineScreening } from '../../services/aiEngineService';
+import { prepareScreeningPhoto, temporaryScreeningFailure } from '../../services/screeningPhoto';
 import { queueOfflineScreening } from '../../offline/screeningOutbox';
 import type { ScreeningOutboxItem } from '../../db/aarogyaDb';
 
@@ -425,16 +426,17 @@ export const ScreeningHistory: React.FC<{ t: Translate; lang: LanguageCode; pati
 
 /* ---------- Upload + analyse ---------- */
 /* ---------- Result taken without internet (on-device models; full analysis follows after sync) ---------- */
-export const OfflineScreeningResultView: React.FC<{ t: Translate; result: OfflineScreeningResult; onAnother: () => void }> = ({ t, result, onAnother }) => {
+export const OfflineScreeningResultView: React.FC<{ t: Translate; result: OfflineScreeningResult; onAnother: () => void; retry?: () => void; busy?: boolean }> = ({ t, result, onAnother, retry, busy }) => {
   const level = result.riskLevel;
   const levelIndex = ['low', 'moderate', 'high'].indexOf(level);
   return (
     <Card>
       <div className="adp-result-head">
-        <div><h2 style={{ fontSize: '1.3rem' }}>{t('result.offlineTitle')}</h2><p className="adp-muted">{t('result.offlineSaved')}</p></div>
+        <div><h2 style={{ fontSize: '1.3rem' }}>{t(retry ? 'screening.localPreview' : 'result.offlineTitle')}</h2><p className="adp-muted">{t(retry ? 'screening.notSaved' : 'result.offlineSaved')}</p></div>
         <span className="adp-tag-demo"><Icon.alert size={14} />{t('common.demoAi')}</span>
       </div>
-      <Notice tone="warn">{t('result.offlineNote')}</Notice>
+      <Notice tone="warn">{t(retry ? 'screening.localOnly' : 'result.offlineNote')}</Notice>
+      {retry && <button type="button" className="adp-btn adp-btn-primary" disabled={busy} onClick={retry}>{busy ? t('screening.analyzing') : t('common.retry')}</button>}
       {result.patterns && <PatternChecks state={result.patterns} t={t} />}
       <div className={`adp-severity adp-severity-${level}`} style={{ marginTop: 12 }}>
         <div className="adp-severity-top">
@@ -462,7 +464,7 @@ export const OfflineScreeningResultView: React.FC<{ t: Translate; result: Offlin
         </div>
       )}
       {!result.imageQuality.ok && <Notice tone="warn">{t('result.offlineQuality')}</Notice>}
-      <button type="button" className="adp-btn adp-btn-outline" style={{ marginTop: 14 }} onClick={onAnother}><Icon.camera size={18} />{t('result.offlineAnother')}</button>
+      <button type="button" className="adp-btn adp-btn-outline" style={{ marginTop: 14 }} disabled={busy} onClick={onAnother}><Icon.camera size={18} />{t('result.offlineAnother')}</button>
       <p className="adp-disclaimer"><Icon.alert size={18} />{t('result.disclaimer')}</p>
     </Card>
   );
@@ -474,6 +476,7 @@ export const ScreeningPage: React.FC<{
   pendingConsent?: ScreeningOutboxItem['consent'];
   patientLabel?: string;
 }> = ({ t, lang, patientId, onOpenResult, pendingConsent, patientLabel }) => {
+  const [previewOnly, setPreviewOnly] = useState(false);
   const [offlineResult, setOfflineResult] = useState<OfflineScreeningResult | null>(null);
   // "pending:<mutationId>" = a patient registered offline whose server ID is not known yet.
   const pendingPatientMutationId = patientId?.startsWith('pending:') ? patientId.slice(8) : undefined;
@@ -572,6 +575,15 @@ export const ScreeningPage: React.FC<{
     clientId.current = newMutationId();
   };
 
+  const selectGallery = async (source?: File) => {
+    if (!source || busy) return;
+    setBusy(true);
+    removePhoto();
+    try { choose(await prepareScreeningPhoto(source)); }
+    catch { setError(t('screening.invalidFile')); }
+    finally { setBusy(false); }
+  };
+
   const removePhoto = () => {
     setFile(null);
     setPreview('');
@@ -585,6 +597,8 @@ export const ScreeningPage: React.FC<{
     if (!file) { setError(t('screening.photoRequired')); return; }
     if (!patientId) { setError(t('common.error')); return; }
     setBusy(true); setError('');
+    setPreviewOnly(false);
+    setOfflineResult(null);
     const saveOffline = async () => {
       const localResult = await runOfflineScreening(file);
       await queueOfflineScreening({
@@ -607,10 +621,25 @@ export const ScreeningPage: React.FC<{
       form.append('consentGiven', 'true');
       form.append('clientId', clientId.current);
       form.append('language', lang);
-      const result = await api<{ screeningId: string }>('/api/ai/analyze', { method: 'POST', body: form });
-      onOpenResult(result.screeningId);
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 90000);
+      try {
+        const result = await api<{ screeningId: string }>('/api/ai/analyze', { method: 'POST', body: form, signal: controller.signal });
+        if (!result?.screeningId) throw new ApiError(t('common.error'), 502);
+        onOpenResult(result.screeningId);
+      } finally { window.clearTimeout(timeout); }
     } catch (e) {
-      if (isNetworkError(e)) {
+      if (e instanceof ApiError && temporaryScreeningFailure(e.status, e.code)) {
+        // A gateway timeout can arrive after a successful save. Keep the same
+        // clientId for retries and never claim an unconfirmed upload was saved.
+        try {
+          const local = await runOfflineScreening(file);
+          setPreviewOnly(true);
+          setOfflineResult(local);
+        } catch (localError) {
+          setError(localError instanceof Error ? localError.message : t('screening.checkUnavailable'));
+        }
+      } else if (isNetworkError(e)) {
         try { await saveOffline(); } catch (offlineError) { setError(offlineError instanceof Error ? offlineError.message : t('common.error')); }
       } else setError(e instanceof ApiError && e.code === 'MOUTH_PHOTO_REQUIRED'
         ? t('screening.mouthRequired') : e instanceof Error ? e.message : t('common.error'));
@@ -621,7 +650,7 @@ export const ScreeningPage: React.FC<{
     return (
       <>
         <PageHeader title={t('screening.title')} subtitle={t('screening.intro')} />
-        <OfflineScreeningResultView t={t} result={offlineResult} onAnother={() => { setOfflineResult(null); removePhoto(); }} />
+        <OfflineScreeningResultView t={t} result={offlineResult} retry={previewOnly ? () => void analyse() : undefined} busy={busy} onAnother={() => { setOfflineResult(null); removePhoto(); }} />
       </>
     );
   }
@@ -665,7 +694,11 @@ export const ScreeningPage: React.FC<{
               )}
             </div>
           )}
-          <input ref={fileInputRef} type="file" accept="image/*" capture="environment" onChange={(e) => choose(e.target.files?.[0])} aria-label={t('screening.uploadPhoto')} style={{ display: 'none' }} />
+          <input ref={fileInputRef} type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => {
+            const selected = e.currentTarget.files?.[0];
+            e.currentTarget.value = '';
+            void selectGallery(selected);
+          }} aria-label={t('screening.uploadPhoto')} style={{ display: 'none' }} />
           <canvas ref={canvasRef} className="adp-camera-canvas" aria-hidden="true" />
           <div style={{ display: 'grid', gap: 16, alignContent: 'start' }}>
             {cameraStream ? (
@@ -690,7 +723,7 @@ export const ScreeningPage: React.FC<{
             </ul>
             <p className="adp-consent-note"><Icon.shield size={18} />{t('screening.consent')}</p>
             {error && <Notice tone="error">{error}</Notice>}
-            <button type="button" className="adp-btn adp-btn-primary adp-btn-block" disabled={busy || !file} onClick={() => void analyse()}>
+            <button type="button" className="adp-btn adp-btn-primary adp-btn-block" disabled={busy || !file || !!cameraStream} onClick={() => void analyse()}>
               <Icon.scan size={18} />{busy ? t('screening.analyzing') : t('screening.analyze')}
             </button>
             {busy && <p className="adp-muted" role="status">{t('screening.wait')}</p>}

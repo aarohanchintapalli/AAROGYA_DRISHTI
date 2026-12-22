@@ -3,6 +3,9 @@ import request from 'supertest';
 import mongoose from 'mongoose';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import { createApp } from '../src/app.js';
+import { User } from '../src/modules/auth/userModel.js';
+import { signAccessToken } from '../src/modules/auth/tokenService.js';
+import { getRoleCapabilities } from '../src/modules/auth/authorizationEngine.js';
 import { AuditLog } from '../src/modules/audit/auditModel.js';
 import { createTestReplicaSet } from './setupReplSet.js';
 
@@ -10,11 +13,23 @@ describe('Private File Storage Access & Scope Authorization Guard', () => {
   let replSet: MongoMemoryReplSet;
   const app = createApp();
   let uploadedFileId: string;
+  const tokens: Record<string, string> = {};
   const dummyFileContent = Buffer.from('SIMULATED_ORAL_CAVITY_IMAGE_BYTES_12345');
 
   beforeAll(async () => {
     replSet = await createTestReplicaSet('rsStorage');
     await mongoose.connect(replSet.getUri());
+    for (const [userId, role, hospitalId] of [
+      ['worker', 'asha', 'phc01'],
+      ['doctor', 'medical_officer', 'phc01'],
+      ['otherDoctor', 'medical_officer', 'phc02'],
+    ] as const) {
+      await User.create({
+        userId, username: userId, fullName: 'Demo ' + userId, role, hospitalId,
+        passwordHash: 'x', status: 'active', verificationStatus: 'verified',
+      });
+      tokens[userId] = signAccessToken({ userId, role, hospitalId, scopes: getRoleCapabilities(role) });
+    }
   }, 60000);
 
   afterAll(async () => {
@@ -35,7 +50,7 @@ describe('Private File Storage Access & Scope Authorization Guard', () => {
   it('allows authorized health worker to upload clinical demo image', async () => {
     const res = await request(app)
       .post('/api/v1/storage/upload')
-      .set('Authorization', 'Bearer sim_user_asha_001')
+      .set('Authorization', 'Bearer ' + tokens.worker)
       .attach('file', dummyFileContent, 'oral_mucosa_demo.png');
 
     expect(res.status).toBe(201);
@@ -65,10 +80,18 @@ describe('Private File Storage Access & Scope Authorization Guard', () => {
     expect(res.body.error.code).toBe('FORBIDDEN');
   });
 
+  it('denies a Medical Officer at a different hospital', async () => {
+    const res = await request(app)
+      .get('/api/v1/storage/files/' + uploadedFileId)
+      .set('Authorization', 'Bearer ' + tokens.otherDoctor);
+    expect(res.status).toBe(403);
+    expect(res.body.error.code).toBe('CROSS_HOSPITAL_DENIAL');
+  });
+
   it('serves file stream to authorized Medical Officer with strict security headers', async () => {
     const res = await request(app)
       .get(`/api/v1/storage/files/${uploadedFileId}`)
-      .set('Authorization', 'Bearer sim_user_medical_officer_phc01');
+      .set('Authorization', 'Bearer ' + tokens.doctor);
 
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toBe('image/png');

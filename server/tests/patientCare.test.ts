@@ -82,7 +82,10 @@ describe('Patient selection and approved doctor transfers', () => {
     expect((await post('c', 'P3', 'claim')).status).toBe(200);
     expect((await post('b', 'P3', 'claim')).status).toBe(409);
     await User.updateOne({ userId: 'c' }, { status: 'inactive' });
-    expect((await get('c', '/P3')).status).toBe(403); expect(await canTreatPatient('c', 'P3')).toBe(false);
+    const inactive = await get('c', '/P3');
+    expect(inactive.status).toBe(401);
+    expect(inactive.body.error.code).toBe('ACCOUNT_INACTIVE');
+    expect(await canTreatPatient('c', 'P3')).toBe(false);
   });
   it('keeps the doctor records screen free of prescription and download controls', () => {
     const source = readFileSync(new URL('../../client/src/portal/doctor/PatientRecordsPage.tsx', import.meta.url), 'utf8');

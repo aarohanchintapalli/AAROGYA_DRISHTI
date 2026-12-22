@@ -81,16 +81,21 @@ public final class MainActivity extends Activity {
         if(path.equals("/selected-photo") && !request.isForMainFrame()){
             Uri photo=firstPhoto.getAndSet(null);
             if(photo==null) return blocked;
-            try (InputStream stream=getContentResolver().openInputStream(photo)) {
-                String type=getContentResolver().getType(photo);
-                if(stream==null || !Arrays.asList("image/jpeg","image/png").contains(type))return blocked;
-                byte[] block=new byte[16384];
+            try {
+                android.graphics.ImageDecoder.Source source=android.graphics.ImageDecoder.createSource(getContentResolver(),photo);
+                android.graphics.Bitmap image=android.graphics.ImageDecoder.decodeBitmap(source,(decoder,info,src)->{
+                    int w=info.getSize().getWidth(), h=info.getSize().getHeight();
+                    if (!Arrays.asList("image/jpeg","image/png","image/webp","image/heif","image/heic").contains(info.getMimeType())
+                            || info.isAnimated() || (long)w*h>64000000L) throw new IllegalArgumentException();
+                    decoder.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE);
+                    double factor=Math.min(1.0,1920.0/Math.max(w,h));
+                    decoder.setTargetSize(Math.max(1,(int)Math.round(w*factor)),Math.max(1,(int)Math.round(h*factor)));
+                });
                 ByteArrayOutputStream bytes=new ByteArrayOutputStream();
-                for(int n;(n=stream.read(block))!=-1;){
-                    if(bytes.size()+n>8388608)return blocked;
-                    bytes.write(block,0,n);
-                }
-                return new WebResourceResponse(type,null,200,"OK",Collections.singletonMap("Cache-Control","no-store"),new ByteArrayInputStream(bytes.toByteArray()));
+                try {
+                    if(!image.compress(android.graphics.Bitmap.CompressFormat.JPEG,92,bytes) || bytes.size()>8388608)return blocked;
+                } finally { image.recycle(); }
+                return new WebResourceResponse("image/jpeg",null,200,"OK",Collections.singletonMap("Cache-Control","no-store"),new ByteArrayInputStream(bytes.toByteArray()));
             }catch(IOException | RuntimeException e){return blocked;}
         }
         String name=path.equals("/")?"index.html":path.substring(1);
@@ -154,7 +159,8 @@ public final class MainActivity extends Activity {
                     String[] types=params.getAcceptTypes();
                     boolean photo=types.length>0 && Arrays.stream(types).allMatch(t->t.startsWith("image/"));
                     pick.setType(photo?"image/*":"*/*");
-                    if(photo) pick.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"image/jpeg","image/png"});
+                    if(photo) pick.putExtra(Intent.EXTRA_MIME_TYPES,Arrays.asList(types).contains("image/webp")
+                        ?new String[]{"image/jpeg","image/png","image/webp"}:new String[]{"image/jpeg","image/png"});
                     try {startActivityForResult(pick,PICK);}catch(ActivityNotFoundException e){finishChoice(null);}
                 }
                 return true;
@@ -199,7 +205,7 @@ public final class MainActivity extends Activity {
                 else requestPermissions(new String[]{Manifest.permission.CAMERA},CAMERA);
             }else{
                 Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
-                pick.setType("image/*").putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"image/jpeg","image/png"});
+                pick.setType("image/*").putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"image/jpeg","image/png","image/webp","image/heif","image/heic"});
                 try {startActivityForResult(pick,PICK);}catch(ActivityNotFoundException e){finishChoice(null);}
             }
         } else web.loadUrl(start.build().toString());

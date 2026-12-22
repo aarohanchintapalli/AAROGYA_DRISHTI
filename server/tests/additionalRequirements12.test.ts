@@ -1,4 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+import { User } from '../src/modules/auth/userModel.js';
 import { PatientOtpService } from '../src/modules/auth/patientOtpService.js';
 import { QUESTIONNAIRE_CONFIG } from '../src/modules/screening/screeningRoutes.js';
 import { NOTIFICATION_TEMPLATES, renderTemplate } from '../src/modules/notification/templates.js';
@@ -29,14 +32,26 @@ describe('12 Additional Requirements Verification Suite', () => {
         mandal: 'Paderu Agency',
       });
 
-      const scanResult = await PatientOtpService.processAarogyaSetuScan({
-        qrPayload: samplePayload,
-      });
-
-      expect(scanResult.status).toBe('OTP_SENT_TO_LINKED_MOBILE');
-      expect(scanResult.fullName).toBe('Gangi Reddy');
-      expect(scanResult.maskedPhone).toBe('XXXXXX2345');
-      expect(scanResult.otpDetails.demoOtpHint).toBe('123456');
+      const db = await MongoMemoryServer.create();
+      try {
+        await mongoose.connect(db.getUri());
+        const scan = () => PatientOtpService.processAarogyaSetuScan({ qrPayload: samplePayload });
+        await expect(scan()).rejects.toMatchObject({ code: 'NOT_REGISTERED' });
+        expect(await User.countDocuments()).toBe(0);
+        await User.collection.insertOne({
+          role: 'patient', status: 'active', patientId: 'demo-qr',
+          fullName: 'Registered Demo', phone: '+919848012345',
+        });
+        const scanResult = await scan();
+        expect(scanResult.status).toBe('OTP_SENT_TO_LINKED_MOBILE');
+        expect(scanResult.fullName).toBe('Registered Demo');
+        expect(scanResult.maskedPhone).toBe('XXXXXX2345');
+        expect(scanResult.otpDetails.purpose).toBe('LOGIN');
+        expect(scanResult.otpDetails.demoOtpHint).toBe('123456');
+      } finally {
+        await mongoose.disconnect();
+        await db.stop();
+      }
     });
 
     it('enforces OTP validation rules: 6-digit length, 300s expiry, and 60s cooldown', async () => {

@@ -19,3 +19,4 @@ flutter build apk --release --dart-define="REVISION=$rev"
 if ($LASTEXITCODE) { throw 'Flutter release build failed' }
 & "$env:ANDROID_HOME\build-tools\35.0.0\apksigner.bat" verify --verbose build\app\outputs\flutter-apk\app-release.apk
 if ($LASTEXITCODE) { throw 'Signature failed' }
+& "$PSScriptRoot\check-apk.ps1"

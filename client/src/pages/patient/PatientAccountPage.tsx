@@ -254,7 +254,6 @@ export const PatientAccountPage: React.FC<PatientAccountPageProps> = ({
                       id="patient-identity-image"
                       type="file"
                       accept="image/*"
-                      capture="environment"
                       multiple={identityKind === 'aadhaar'}
                       aria-label={identityKind === 'aadhaar' ? labels.chooseAadhaarImages : labels.chooseImage}
                       disabled={!scanConsentGiven || loading}

@@ -28,7 +28,7 @@ export function LivePhoto({file,lang}:{file:File|string;lang:keyof typeof words}
      const jpeg=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(),'image/jpeg',0.90));
      await checkUploadPhoto(jpeg);
      checked=true;
-     if(controller.signal.aborted)return;
+     if(controller.signal.aborted)throw new Error('Timed out');
      const form=new FormData();
      form.append('file',jpeg,'demo.jpg');
      const res=await fetch('https://aarogya-drishti-ai.onrender.com/api/analyze-oral-image',{

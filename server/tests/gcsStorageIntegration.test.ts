@@ -49,6 +49,7 @@ describe('Google Cloud Storage Integration & Security Invariants', () => {
   const mockAdminUser: AuthenticatedUser = {
     id: 'usr_admin_001',
     role: 'admin',
+    hospitalId: 'hosp_paderu_001',
     scopes: ['storage:read_clinical', 'storage:upload', 'clinical:assess'],
   };
 
@@ -139,7 +140,12 @@ describe('Google Cloud Storage Integration & Security Invariants', () => {
 
     vi.spyOn(StoredFile, 'findOne').mockResolvedValue(mockFileRecord as any);
 
-    // Same hospital user or admin can access signed URL
+    await expect(
+      getAuthorizedSignedUrl(mockFileRecord.fileId, { ...mockAdminUser, hospitalId: undefined })
+    ).rejects.toMatchObject({ statusCode: 403, code: 'CROSS_HOSPITAL_DENIAL' });
+    expect(mockGetSignedUrl).not.toHaveBeenCalled();
+
+    // A facility administrator may read a file at their own hospital.
     const adminUrlResult = await getAuthorizedSignedUrl(mockFileRecord.fileId, mockAdminUser);
     expect(adminUrlResult.signedUrl).toBeDefined();
 
@@ -154,6 +160,7 @@ describe('Google Cloud Storage Integration & Security Invariants', () => {
       fileId: '00000000-0000-4000-8000-000000000002',
       originalFilename: 'oral_lesion.jpg',
       storageProvider: 'gcs',
+      hospitalId: 'hosp_paderu_001',
       gcsObjectPath: 'patients/oral-images/sample-delete.jpg',
       accessScopes: ['storage:read_clinical'],
       uploadStatus: 'completed',
@@ -167,7 +174,13 @@ describe('Google Cloud Storage Integration & Security Invariants', () => {
       deleteAuthorizedFile(mockFileRecord.fileId, mockAshaUser)
     ).rejects.toThrow(/Only medical officers or administrators are permitted/i);
 
-    // Admin can delete clinical records
+    await expect(
+      deleteAuthorizedFile(mockFileRecord.fileId, mockOtherHospitalDoctor)
+    ).rejects.toMatchObject({ statusCode: 403, code: 'CROSS_HOSPITAL_DENIAL' });
+    expect(mockDelete).not.toHaveBeenCalled();
+    expect(mockFileRecord.save).not.toHaveBeenCalled();
+
+    // A facility administrator may delete a file at their own hospital.
     const deleteResult = await deleteAuthorizedFile(mockFileRecord.fileId, mockAdminUser);
     expect(deleteResult.success).toBe(true);
     expect(mockFileRecord.uploadStatus).toBe('deleted');

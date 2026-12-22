@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 $env:VITE_API_BASE_URL = 'https://aarogya-drishti-api.onrender.com'
-$env:VITE_DRISHTI_BUILD = "1.3.4 ($(git rev-parse --short HEAD))"
+$env:VITE_DRISHTI_BUILD = "1.3.5 ($(git rev-parse --short HEAD))"
 $gradle = (Get-ChildItem "$env:USERPROFILE\.gradle\wrapper\dists\gradle-8.14.3-all" -Recurse -Filter gradle.bat | Select-Object -First 1).FullName
 $models = '../AAROGYA_DRISHTI/.git/oral-learning/patterns.json'
 if (!(Test-Path $models)) { throw 'Missing locally trained classifiers' }

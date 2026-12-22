@@ -6,6 +6,15 @@ if($LASTEXITCODE){ throw 'Invalid signature' }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $Apk).Path)
 try {
+    # Inspect the script loaded by the packaged portal, not an unused bundle or the native allowlist.
+    $reader = [IO.StreamReader]::new($zip.GetEntry('assets/index.html').Open())
+    try { $html = $reader.ReadToEnd() } finally { $reader.Dispose() }
+    if ($html -notmatch 'src="/(assets/index-[^"/]+\.js)"') { throw 'Missing portal entry script' }
+    $reader = [IO.StreamReader]::new($zip.GetEntry("assets/" + $Matches[1]).Open())
+    try { $portal = $reader.ReadToEnd() } finally { $reader.Dispose() }
+    if (!$portal.Contains('https://aarogya-drishti-api.onrender.com')) {
+        throw 'Missing Render API in the portal. Rebuild with android-local/build-local.ps1.'
+    }
     foreach($name in @('assets/wake/vosk-model-small-en-us-0.15.zip','assets/wake/LICENSE-vosk.txt','assets/wake/wake-notice.txt','lib/arm64-v8a/libvosk.so','lib/x86_64/libvosk.so','assets/ocr/eng.traineddata.bin','assets/ocr/tesseract-core-lstm.wasm.js','assets/models/mouth-clip-v1.onnx','assets/models/oral_model.onnx','assets/models/dental_model.onnx',
         'assets/patterns.json','assets/villages.json','assets/index.html','assets/assets/nurse/aarogyalogo.png',
         'assets/flutter_assets/assets/brand.png','assets/flutter_assets/assets/villages.json',

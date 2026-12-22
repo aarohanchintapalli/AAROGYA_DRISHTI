@@ -9,7 +9,9 @@ import {
   ROLE_CAPABILITY_MATRIX,
   verifyAllExpressRoutesCovered,
 } from '../src/modules/auth/authorizationEngine.js';
-import { UserRole } from '../src/modules/auth/userModel.js';
+import { createDeviceSession } from '../src/modules/auth/deviceService.js';
+import { issueAndroidAlertToken } from '../src/modules/notification/androidAlerts.js';
+import { User, UserRole } from '../src/modules/auth/userModel.js';
 import { signAccessToken } from '../src/modules/auth/tokenService.js';
 import { createTestReplicaSet } from './setupReplSet.js';
 
@@ -109,6 +111,26 @@ describe('Central Authorization Engine: Full Matrix & CI Route Coverage', () => 
               reqBuilder = request(app).get(testPath);
             }
 
+            if (testPath === '/api/v1/notifications/android-count') {
+              // A portal token cannot authorize the restricted background endpoint.
+              const denied = await reqBuilder.set('Authorization', 'Bearer ' + token);
+              expect(denied.status).toBe(401);
+              expect(denied.body.error.code).toBe('INVALID_ALERT_TOKEN');
+              const userId = 'alert_matrix_' + role;
+              const user = await User.create({
+                userId, username: userId, fullName: 'Demo Alert', role, passwordHash: 'unused', status: 'active',
+              });
+              const pair = await createDeviceSession({
+                user, deviceId: 'demo-' + role, deviceName: 'Demo', userAgent: 'test', ip: '127.0.0.1',
+              });
+              const grant = await issueAndroidAlertToken(userId, pair.deviceSessionId);
+              if (!isAllowed) { expect(grant).toBeUndefined(); return; }
+              expect(grant).toBeTruthy();
+              const counts = await request(app).get(testPath).set('Authorization', 'Bearer ' + grant);
+              expect(counts.status).toBe(200);
+              expect(counts.body.data.unreadCount).toBe(0);
+              return;
+            }
             const res = await reqBuilder.set('Authorization', `Bearer ${token}`);
 
             if (isAllowed) {

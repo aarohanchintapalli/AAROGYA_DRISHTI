@@ -1,3 +1,4 @@
+import { logger } from '../src/config/logger.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { sendOtpSms } from '../src/modules/auth/smsService.js';
 
@@ -17,11 +18,12 @@ describe('MSG91 sendOtpSms Service Suite', () => {
     process.env.NODE_ENV = 'development';
     delete process.env.MSG91_AUTH_KEY;
 
-    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const logSpy = vi.spyOn(logger, 'info').mockImplementation(() => {});
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
 
     await expect(sendOtpSms('9848012345', '654321')).resolves.toBeUndefined();
-    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('[DEV] OTP for 9848012345: 654321'));
+    expect(logSpy).toHaveBeenCalledWith({ phone: '2345', simulation: true }, expect.stringContaining('[DEV] OTP generated for recipient: 654321'));
+    expect(JSON.stringify(logSpy.mock.calls)).not.toContain('9848012345');
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 

@@ -1070,10 +1070,10 @@ function compressCardImage(file: File, maxDim = 1200): Promise<string> {
                         ref={aadhaarFrontInputRef}
                         type="file"
                         accept="image/*"
-                        capture="environment"
                         style={{ fontSize: '0.72rem', maxWidth: '100%' }}
                         onChange={async (e) => {
                           const file = e.target.files?.[0];
+                          e.target.value = '';
                           if (file) {
                             const compressed = await compressCardImage(file);
                             setAadhaarFront(compressed);
@@ -1106,10 +1106,10 @@ function compressCardImage(file: File, maxDim = 1200): Promise<string> {
                         ref={aadhaarBackInputRef}
                         type="file"
                         accept="image/*"
-                        capture="environment"
                         style={{ fontSize: '0.72rem', maxWidth: '100%' }}
                         onChange={async (e) => {
                           const file = e.target.files?.[0];
+                          e.target.value = '';
                           if (file) {
                             const compressed = await compressCardImage(file);
                             setAadhaarBack(compressed);

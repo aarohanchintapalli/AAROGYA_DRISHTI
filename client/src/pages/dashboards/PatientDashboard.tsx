@@ -1418,7 +1418,6 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({
                 ref={fileInputRef}
                 type="file"
                 accept="image/*"
-                capture="environment"
                 style={{ display: 'none' }}
                 onChange={handleFileUpload}
                 onClick={(e) => { (e.target as HTMLInputElement).value = ''; }}
@@ -1596,7 +1595,7 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({
                 <p>{cameraText('fallbackHelp', 'If live capture is unavailable, choose a photo from your device camera or gallery.')}</p>
                 <label className="patient-camera-fallback-input">
                   <span>{cameraText('uploadPhoto', 'Upload a photo')}</span>
-                  <input type="file" accept="image/*" capture="environment" onChange={handleFileUpload} />
+                  <input type="file" accept="image/*" onChange={handleFileUpload} />
                 </label>
               </div>
             )}

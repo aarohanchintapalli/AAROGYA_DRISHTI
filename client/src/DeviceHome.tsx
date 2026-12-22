@@ -6,6 +6,7 @@ import type {TrainedModels} from './portal/patient/ScreeningPage';
 import {runOfflineScreening, type OfflineScreeningResult} from './services/aiEngineService';
 import reference from './services/scoreReference.json';
 import './device.css';
+import {prepareScreeningPhoto} from './services/screeningPhoto';
 import { LivePhoto } from './LivePhoto';
 
 const copy={
@@ -57,13 +58,14 @@ export function DeviceHome(){
    setUrl(src);
    return ()=>{ if(src.startsWith('blob:')) URL.revokeObjectURL(src) };
  },[file]);
- function select(value:File|string){
+ async function select(value:File|string){
    if(busy)return;
    setReport(undefined);setError('');
-   if(typeof value!=='string'&&(!['image/jpeg','image/png'].includes(value.type)||!value.size||value.size>8388608)){
-     setError(c[10]); setFile(null);return;
-   }
-   setFile(value);
+   if(typeof value==='string'){setFile(value);return;}
+   setBusy(true);
+   try{setFile(await prepareScreeningPhoto(value));}
+   catch{setError(t('screening.invalidFile'));setFile(null);}
+   finally{setBusy(false);}
  }
  async function check(){
    if(!file || busy)return;
@@ -107,7 +109,7 @@ export function DeviceHome(){
    {tab===0?<><small className="offline">● {c[20]}</small><h1>{c[3]}</h1><p>{c[4]}</p>
     <div className="photo-box">
     {url&&<><img className="preview" src={url} alt={c[0]}/><button className="clear" disabled={busy} onClick={()=>{setFile(null);setError('');setReport(undefined)}}>{c[11]} ×</button></>}
-    <div className="picks">{[0,1].map(i=><label key={i}><input type="file" disabled={busy} accept="image/jpeg,image/png" capture={i===0?'environment':undefined} onChange={e=>{const f=e.target.files?.[0];if(f)select(f);e.target.value=''}}/>
+    <div className="picks">{[0,1].map(i=><label key={i}><input type="file" disabled={busy} accept="image/jpeg,image/png,image/webp" capture={i===0?'environment':undefined} onChange={e=>{const f=e.target.files?.[0];if(f)select(f);e.target.value=''}}/>
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">{i===0?<><path d="M3 6h5l2-3h4l2 3h5v14H3z"/><circle cx="12" cy="13" r="4"/></>:<><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m3 17 6-6 4 4 3-3 5 5"/><circle cx="16" cy="8" r="1"/></>}</svg>{c[5+i]}</label>)}</div>
     <strong>{c[7]}</strong><div className="examples">{samples.map((src,i)=><button key={src} aria-label={c[7]+' '+(i+1)} disabled={busy} aria-pressed={src===file} onClick={()=>select(src)}><img src={src} alt=""/></button>)}</div>
     <button className="run" disabled={!file||busy} onClick={check}>{busy?c[9]:c[8]+' →'}</button>

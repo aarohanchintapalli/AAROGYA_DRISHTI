@@ -318,7 +318,7 @@ class _HomeState extends State<Home> {
                   label: Text(const ['App permissions', 'యాప్ అనుమతులు', 'ऐप की अनुमतियाँ'][language]),
                 ),
                 const Text(
-                'Flutter 1.3.4  ·  ${String.fromEnvironment("REVISION", defaultValue: "local")}',
+                'Flutter 1.3.5  ·  ${String.fromEnvironment("REVISION", defaultValue: "local")}',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: Color(0xff506d80), fontSize: 12),
                 ),
